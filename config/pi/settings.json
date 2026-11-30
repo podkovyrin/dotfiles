@@ -7,7 +7,6 @@
   "defaultTools": [
     "+codemode"
   ],
-  "showCacheMissNotices": true,
   "cacheWarming": "idle",
   "fullscreenExitOutput": "resume-hint",
   "terminal": {
@@ -64,5 +63,11 @@
     "openai/gpt-6.2-sol",
     "claude-bridge/claude-opus-5-5",
     "claude-bridge/claude-fable-5-2"
-  ]
+  ],
+  "notices": {
+    "cacheMisses": true,
+    "cacheWarming": true,
+    "compactionCosts": true,
+    "reasoningDrops": true
+  }
 }

@@ -13,11 +13,11 @@
         "zsh-syntax-highlighting": "zsh-syntax-highlighting"
       },
       "locked": {
-        "lastModified": 1794922257,
-        "narHash": "sha256-q4TjgXAqIyE6CI7fqo0pgozXfW0PPgPJHrqVMben5Yo=",
-        "ref": "refs/heads/main",
-        "rev": "f4e2a3560fb148c8cd37fafebb071a3cac84ec03",
-        "revCount": 134,
+        "lastModified": 1796055884,
+        "narHash": "sha256-RC6cAqZL7OgZrjPNR2xyZ5G2w2caJvH2RQ3RdWET+4Y=",
+        "ref": "refs/heads/extras-herdr-coordinator",
+        "rev": "74d8cb81d57e9fb62ef691d2410f7870990dbbd1",
+        "revCount": 135,
         "type": "git",
         "url": "file:///Users/andrei/.dotkit"
       },
