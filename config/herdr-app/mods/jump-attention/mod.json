@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Jump to agent needing attention",
+  "overlay": { "width": 1, "height": 1 },
+  "palette": [
+    {
+      "title": "Jump to agent needing attention",
+      "command": "mod.open",
+      "args": { "name": "jump-attention" },
+      "words": "notified blocked done waiting agent"
+    }
+  ]
+}

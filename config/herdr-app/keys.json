@@ -73,6 +73,7 @@
     "cmd-s 8": "tab.select:8",
     "cmd-s 9": "tab.select:9",
     "cmd-s w": "mod.open:picker",
+    "cmd-s o": "mod.open:jump-attention",
     "cmd-s c": "tab.new",
     "cmd-s n": "tab.next",
     "cmd-s p": "tab.prev",

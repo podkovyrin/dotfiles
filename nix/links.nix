@@ -27,6 +27,9 @@
     ".config/herdr-app/settings.json" = "config/herdr-app/settings.json";
     ".config/herdr-app/keys.json" = "config/herdr-app/keys.json";
     ".config/herdr-app/themes/catppuccin-latte.json" = "config/herdr-app/themes/catppuccin-latte.json";
+    # Link mod files, not the folder: Herdr writes jsconfig.json and .d.ts beside them.
+    ".config/herdr-app/mods/jump-attention/main.js" = "config/herdr-app/mods/jump-attention/main.js";
+    ".config/herdr-app/mods/jump-attention/mod.json" = "config/herdr-app/mods/jump-attention/mod.json";
 
     ".local/bin/audio-toggle" = "scripts/audio-toggle";
     ".local/bin/omniwm-browser" = "scripts/omniwm-browser";
