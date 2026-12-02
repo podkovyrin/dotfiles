@@ -17,7 +17,8 @@
 
     ".config/btop/btop.conf" = "config/btop.conf";
     ".config/karabiner/karabiner.json" = "config/karabiner.json";
-    ".config/omniwm/settings.toml" = "config/omniwm.toml";
+    ".config/omniwm/settings.toml" = "config/omniwm/settings.toml";
+    ".config/omniwm/shell/shell.toml" = "config/omniwm/shell.toml";
     ".config/zed/settings.json" = "config/zed.json";
     ".config/zed/tasks.json" = "config/zed-tasks.json";
 

@@ -58,7 +58,7 @@ def build(dotkit, herdr_config):
             label = f'{action} {digit}' if digit else action
             rows.append([app, chord(key), label, source, note])
 
-    omni = tomllib.loads((ROOT / 'config/omniwm.toml').read_text())
+    omni = tomllib.loads((ROOT / 'config/omniwm/settings.toml').read_text())
     if omni['general']['hyperKeyModifiers'] != 'Control+Option+Command':
         raise ValueError('OmniWM Hyper changed. Update the Caps layer mapping in this script.')
     for item in omni['hotkeys']:
@@ -75,7 +75,7 @@ def build(dotkit, herdr_config):
         elif action.startswith(('focus.', 'move.', 'moveColumn.')):
             verb = {'focus': 'Focus', 'move': 'Move window', 'moveColumn': 'Move column'}[action.split('.')[0]]
             label = f'{verb} {action.split(".")[1]}'
-        add('OmniWM', item['binding'], label, 'config/omniwm.toml', note)
+        add('OmniWM', item['binding'], label, 'config/omniwm/settings.toml', note)
 
     karabiner = json.loads((ROOT / 'config/karabiner.json').read_text())
     profile = next(p for p in karabiner['profiles'] if p.get('selected'))

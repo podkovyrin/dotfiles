@@ -1,0 +1,25 @@
+
+[profiles]
+
+[profiles.default]
+center = []
+leading = ["apple-menu", "app-menu", "omniwm", "workspaces", "scratchpads"]
+theme = "catppuccin"
+trailing = ["media", "weather", "notifications", "volume", "wifi", "bluetooth", "battery-details", "control-center", "system-stats", "input-source", "clock"]
+
+[profiles.default.hiddenBar]
+enabled = true
+
+[profiles.default.workspaceBar]
+backgroundOpacity = 0.0
+height = 34.0
+revealModifier = "off"
+showAccentHighlights = true
+showItemBackgrounds = false
+showLabels = true
+solidBlackBackground = true
+
+[weather]
+city = "Amstelveen"
+refresh = 15.0
+units = "celsius"
