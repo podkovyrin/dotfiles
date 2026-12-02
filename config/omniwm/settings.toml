@@ -375,7 +375,7 @@ bundleId = "com.tinyspeck.slackmacgap"
 id = "27D73541-14B3-4DF6-93A8-820542AE9D65"
 
 [[appRules]]
-assignToWorkspace = "6"
+assignToWorkspace = "15"
 bundleId = "ru.keepcoder.Telegram"
 id = "525516FC-2689-4BC2-82BD-DB932B09CD9A"
 
@@ -401,7 +401,7 @@ bundleId = "com.anthropic.claudefordesktop"
 id = "9FAD46C0-16A0-40FA-99DD-81A3E9388120"
 
 [[appRules]]
-assignToWorkspace = "6"
+assignToWorkspace = "15"
 bundleId = "net.whatsapp.WhatsApp"
 id = "5AE46645-4085-444E-8557-6048F6B55FF5"
 
@@ -1329,58 +1329,6 @@ id = "toggleOverview"
 [[hotkeys]]
 binding = "Unassigned"
 id = "toggleSystemStats"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.battery-details"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.bluetooth"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.clock"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.control-center"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.hidden-bar"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.input-source"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.media"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.notifications"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.system-stats"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.volume"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.weather"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.wifi"
-
-[[hotkeys]]
-binding = "Unassigned"
-id = "toggleShellWidget.workspaces"
 
 [[monitorBarOverrides]]
 id = "65E71D82-E85E-4760-A1DC-913675522F40"
