@@ -26,7 +26,6 @@ notunes
 monitorcontrol
 1password
 chatgpt
-codexbar
 opencode-desktop
 orbstack
 omniwm
