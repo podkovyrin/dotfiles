@@ -1,7 +1,7 @@
 # Andrei's Mac configuration
 
 My tools and settings for one Apple Silicon Mac, on top of
-[dotkit](https://github.com/podkovyrin/dotkit) (`~/.dotkit`). dotkit is the
+[dotkit](https://github.com/dotkit-framework/dotkit) (`~/.dotkit`). dotkit is the
 shared base: nix-darwin, Home Manager, Homebrew, zsh, Git, Ghostty, herdr,
 Starship, the common tools, and the `dotkit` command (from any directory; `./dotkit`
 here before the first apply). Its README explains how a base setting is
@@ -9,8 +9,9 @@ changed here.
 
 `config/zsh/zprofile` sets `DOTKIT_DIR=~/.dotkit`, so `dotkit` builds with the
 checkout, and `nix/home.nix` links the base config files to it
-(`dotkit.liveDir`). Edits in `~/.dotkit` apply here first; commit and push
-them to release them to everyone.
+(`dotkit.liveDir`). Edits to linked base files take effect here without an apply. A branch push
+does not update other developers. Their pinned configurations change when they
+update their dotkit input and apply.
 
 ## Shortcuts
 
@@ -123,7 +124,7 @@ not changed.
 `dotkit upgrade` checks all sources and shows one plan:
 
 - `nix`: updates `nix/flake.lock` (the dotkit release) and, with
-  `DOTKIT_DIR`, `~/dotkit/flake.lock` (Nixpkgs and the other inputs), then
+  `DOTKIT_DIR`, `~/.dotkit/flake.lock` (Nixpkgs and the other inputs), then
   shows the package changes. If you do not confirm, the lock files are
   restored. Commit them after an upgrade.
 - `brew`: the outdated formulae and casks. App Store apps update through
@@ -135,7 +136,7 @@ not changed.
 
 ```sh
 xcode-select --install    # for git; wait for the installer to finish
-git clone https://github.com/podkovyrin/dotkit.git ~/.dotkit
+git clone https://github.com/dotkit-framework/dotkit.git ~/.dotkit
 DOTKIT_DIR=~/.dotkit ~/.dotkit/scripts/setup https://github.com/podkovyrin/dotfiles.git
 ```
 
