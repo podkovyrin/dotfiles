@@ -8,15 +8,5 @@ o() { [[ $# -gt 0 ]] && command open "$@" || command open .; }
 s() { [[ $# -gt 0 ]] && subl "$@" || subl .; }
 batrg() { bat "$1" | rg --color=always -C5 "$2" }
 
-# Update pi and its packages at most once an hour before starting pi.
-pi() {
-  local stamp=~/.pi/agent/.last-update
-  local fresh=($stamp(Nmh-1))
-  if [[ $1 != update && -z $fresh ]]; then
-    command pi update --all >/dev/null 2>&1 && touch $stamp
-  fi
-  command pi "$@"
-}
-
 (( ${+functions[z]} )) && alias cd='z'
 alias v="nvim"
