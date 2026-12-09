@@ -13,11 +13,11 @@
         "zsh-syntax-highlighting": "zsh-syntax-highlighting"
       },
       "locked": {
-        "lastModified": 1796745986,
-        "narHash": "sha256-ODMeUMolSKWamoyNB4dFKoiTSpOXSi4Jxnxw108IW/U=",
+        "lastModified": 1796836103,
+        "narHash": "sha256-LAxYL9bpRW6U8d7kx5rP7NQiWR6gj+pHcAQbA61Gu88=",
         "ref": "refs/heads/main",
-        "rev": "81b1f5a985c7877023682c198f4472f88421f054",
-        "revCount": 154,
+        "rev": "f98e353c77c20ba7b495c15f5f519c19f9d9244b",
+        "revCount": 168,
         "type": "git",
         "url": "file:///Users/andrei/.dotkit"
       },
@@ -98,17 +98,17 @@
     "zsh-abbr": {
       "flake": false,
       "locked": {
-        "lastModified": 1770748719,
-        "narHash": "sha256-WMID8dZiDXVg64OZOMBWMeCKBwVT7dVyBeRfTJhxU9Q=",
+        "lastModified": 1795903692,
+        "narHash": "sha256-1W/8NIGn6KjQCdohW/YFBt0RYBjbrXH/7zwPQHthV1U=",
         "owner": "olets",
         "repo": "zsh-abbr",
-        "rev": "2de4a08c5e0d9dbe8447e11e0a177b59b5b6d6ea",
+        "rev": "483351ef793a4b5248102fa2c55afe31619aea50",
         "type": "github"
       },
       "original": {
         "owner": "olets",
         "repo": "zsh-abbr",
-        "rev": "2de4a08c5e0d9dbe8447e11e0a177b59b5b6d6ea",
+        "rev": "483351ef793a4b5248102fa2c55afe31619aea50",
         "type": "github"
       }
     },
@@ -149,34 +149,34 @@
     "zsh-completions": {
       "flake": false,
       "locked": {
-        "lastModified": 1792130223,
-        "narHash": "sha256-H25tD8EAj7PRjGaUh8DDtMdSTRTAtzu4VS5Ka0ApCp0=",
+        "lastModified": 1796012025,
+        "narHash": "sha256-iFWvR/rY1u7cTvGHumPIdWc8omJ/U8zLniurRDIV/CI=",
         "owner": "zsh-users",
         "repo": "zsh-completions",
-        "rev": "989b23277ab33e8d5e82df6aed936e846db9d8b8",
+        "rev": "80894dac232285a66df20c75ad21310640ffcb7d",
         "type": "github"
       },
       "original": {
         "owner": "zsh-users",
         "repo": "zsh-completions",
-        "rev": "989b23277ab33e8d5e82df6aed936e846db9d8b8",
+        "rev": "80894dac232285a66df20c75ad21310640ffcb7d",
         "type": "github"
       }
     },
     "zsh-history-substring-search": {
       "flake": false,
       "locked": {
-        "lastModified": 1768499095,
-        "narHash": "sha256-KHujL1/TM5R3m4uQh2nGVC98D6MOyCgQpyFf+8gjKR0=",
+        "lastModified": 1789715484,
+        "narHash": "sha256-zJYTmlZy/b40dX1ZIeEo0/Vianm0Call04uwJDD1rYw=",
         "owner": "zsh-users",
         "repo": "zsh-history-substring-search",
-        "rev": "14c8d2e0ffaee98f2df9850b19944f32546fdea5",
+        "rev": "a0bdb0d47dbaba31dba2db7af8c48a5d9c74049a",
         "type": "github"
       },
       "original": {
         "owner": "zsh-users",
         "repo": "zsh-history-substring-search",
-        "rev": "14c8d2e0ffaee98f2df9850b19944f32546fdea5",
+        "rev": "a0bdb0d47dbaba31dba2db7af8c48a5d9c74049a",
         "type": "github"
       }
     },
