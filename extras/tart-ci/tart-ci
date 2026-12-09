@@ -1,0 +1,156 @@
+#!/usr/bin/env bash
+# Host-side lifecycle for ephemeral Tart CI VMs.
+#
+#   tart-ci prepare                  pull the pinned base once into a local VM
+#   tart-ci run JOB_ID -- CMD [ARG]  clone the local base, boot it under softnet,
+#                                    run CMD on the host, then delete the clone
+#   tart-ci teardown JOB_ID          stop and delete a job VM (idempotent)
+#   tart-ci list-jobs                print job VM names that still exist
+#
+# CMD gets TART_CI_VM (VM name) and TART_CI_VM_IP in its environment.
+set -euo pipefail
+
+readonly BASE_IMAGE="ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a"
+readonly BASE_VM="${TART_CI_BASE_VM:-tart-ci-base}"
+readonly JOB_PREFIX="tart-ci-job-"
+readonly STATE_DIR="${TART_CI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tart-ci}"
+readonly IP_WAIT_SECONDS="${TART_CI_IP_WAIT_SECONDS:-180}"
+readonly STOP_TIMEOUT_SECONDS=30
+
+die() {
+	echo "tart-ci: $*" >&2
+	exit 1
+}
+
+usage() {
+	sed -n '2,10s/^# \{0,1\}//p' "$0" >&2
+	exit 2
+}
+
+is_local_name() {
+	[[ $1 != "$JOB_PREFIX"* && $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]]
+}
+
+local_vm_exists() {
+	local names
+	names="$(tart list --source local --quiet)" || die "tart list failed"
+	grep -Fxq -- "$1" <<<"$names"
+}
+
+require_base() {
+	is_local_name "$BASE_VM" || die "base VM name '$BASE_VM' is not a plain local name"
+	local_vm_exists "$BASE_VM" || die "local base VM '$BASE_VM' is missing; run 'tart-ci prepare'"
+	[[ -f "$STATE_DIR/base.digest" ]] || die "no digest record for '$BASE_VM'; run 'tart-ci prepare'"
+	[[ "$(<"$STATE_DIR/base.digest")" == "$BASE_IMAGE" ]] ||
+		die "'$BASE_VM' was prepared from a different image; delete it and run 'tart-ci prepare'"
+}
+
+require_softnet() {
+	local softnet
+	softnet="$(command -v softnet)" || die "softnet is not on PATH; refusing to run without network isolation"
+	[[ -x "$softnet" ]] || die "softnet at $softnet is not executable"
+	[[ -u "$softnet" && "$(stat -L -f %u "$softnet")" == 0 ]] ||
+		die "softnet at $softnet is not setuid root; refusing to let tart prompt for sudo"
+}
+
+cmd_prepare() {
+	(($# == 0)) || usage
+	is_local_name "$BASE_VM" || die "base VM name '$BASE_VM' is not a plain local name"
+	mkdir -p "$STATE_DIR"
+	if local_vm_exists "$BASE_VM"; then
+		if [[ -f "$STATE_DIR/base.digest" && "$(<"$STATE_DIR/base.digest")" == "$BASE_IMAGE" ]]; then
+			echo "tart-ci: $BASE_VM already prepared from $BASE_IMAGE"
+			return 0
+		fi
+		die "'$BASE_VM' exists but its source is not recorded as $BASE_IMAGE; delete it first"
+	fi
+	rm -f "$STATE_DIR/base.digest"
+	tart clone "$BASE_IMAGE" "$BASE_VM"
+	printf '%s\n' "$BASE_IMAGE" >"$STATE_DIR/base.digest"
+	echo "tart-ci: prepared $BASE_VM from $BASE_IMAGE"
+}
+
+job_vm_name() {
+	[[ $1 =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$ ]] || die "invalid job id '$1'"
+	printf '%s%s' "$JOB_PREFIX" "$1"
+}
+
+teardown_vm() {
+	local vm=$1
+	if ! local_vm_exists "$vm"; then
+		return 0
+	fi
+	tart stop --timeout "$STOP_TIMEOUT_SECONDS" "$vm" >/dev/null 2>&1 || true
+	if ! tart delete "$vm" || local_vm_exists "$vm"; then
+		echo "tart-ci: failed to delete $vm" >&2
+		return 1
+	fi
+}
+
+cmd_teardown() {
+	(($# == 1)) || usage
+	local vm
+	vm="$(job_vm_name "$1")"
+	teardown_vm "$vm"
+}
+
+cmd_list_jobs() {
+	(($# == 0)) || usage
+	local names
+	names="$(tart list --source local --quiet)" || die "tart list failed"
+	grep -E -- "^$JOB_PREFIX" <<<"$names" || true
+}
+
+cmd_run() {
+	(($# >= 3)) && [[ $2 == "--" ]] || usage
+	local vm run_pid="" status=0
+	vm="$(job_vm_name "$1")"
+	shift 2
+
+	require_softnet
+	require_base
+	local_vm_exists "$vm" && die "$vm already exists; run 'tart-ci teardown $1' first"
+
+	cleanup() {
+		local rc=$?
+		trap - EXIT INT TERM
+		if [[ -n $run_pid ]]; then
+			kill "$run_pid" 2>/dev/null || true
+		fi
+		teardown_vm "$vm" || rc=1
+		if [[ -n $run_pid ]]; then
+			wait "$run_pid" 2>/dev/null || true
+		fi
+		exit "$rc"
+	}
+	trap cleanup EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+
+	tart clone "$BASE_VM" "$vm"
+	tart run --no-graphics --no-audio --no-clipboard --net-softnet "$vm" &
+	run_pid=$!
+
+	local ip
+	ip="$(tart ip --resolver agent --wait "$IP_WAIT_SECONDS" "$vm")" || die "$vm did not report an IP address"
+	kill -0 "$run_pid" 2>/dev/null || die "tart run for $vm exited early"
+
+	TART_CI_VM="$vm" TART_CI_VM_IP="$ip" "$@" || status=$?
+	exit "$status"
+}
+
+main() {
+	(($# >= 1)) || usage
+	local cmd=$1
+	shift
+	case $cmd in
+	prepare) cmd_prepare "$@" ;;
+	run) cmd_run "$@" ;;
+	teardown) cmd_teardown "$@" ;;
+	list-jobs) cmd_list_jobs "$@" ;;
+	-h | --help | help) usage ;;
+	*) usage ;;
+	esac
+}
+
+main "$@"
