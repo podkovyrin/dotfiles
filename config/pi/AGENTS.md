@@ -20,5 +20,6 @@ These rules override skill defaults. Set `model` and `effort` on every `agent` c
 - Search with `grep` and `find` (fff), not `grep -r`, `rg`, `find`, or `fd` in `bash`. Piping output into `grep` is fine.
 - Read ranges with `read` and `offset`/`limit`, not `sed -n`, `cat`, or `head`.
 - Put independent calls in one response; each turn re-reads the context. Batch many reads or searches in one `codemode` script.
+- If a tool result truncates required instructions, read the missing text from the source files with `offset` and `limit` before you proceed.
 - Run builds and tests that take over 2 minutes in the background, with output to a log file.
 - Principle leaves are not listed as skills. Read `~/.pi/agent/git/github.com/michael-denyer/pstack-claude/plugins/pstack/skills/principle-<title>/SKILL.md`.
