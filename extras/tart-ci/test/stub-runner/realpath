@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stub realpath: resolves the per-user mise to $STUB_MISE_REAL (empty: no mise).
+set -euo pipefail
+if [[ $1 == "/etc/profiles/per-user/$(id -un)/bin/mise" ]]; then
+	[[ -n ${STUB_MISE_REAL-} ]] || { echo "realpath: $1: No such file or directory" >&2; exit 1; }
+	printf '%s\n' "$STUB_MISE_REAL"
+	exit 0
+fi
+exec /bin/realpath "$@"

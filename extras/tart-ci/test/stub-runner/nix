@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stub nix: only "copy --to file://DIR PATH" into a file binary cache.
+set -euo pipefail
+printf 'nix %s\n' "$*" >>"$STUB_DIR/nix-calls"
+[[ "$*" =~ ^--extra-experimental-features\ nix-command\ --option\ substitute\ false\ copy\ --to\ file://([^ ]+)\ (/nix/store/[^ ]+)$ ]] ||
+	{ echo "stub nix: unexpected $*" >&2; exit 1; }
+dir=${BASH_REMATCH[1]} path=${BASH_REMATCH[2]}
+sleep "${STUB_NIX_DELAY:-0}"
+[[ -z ${STUB_NIX_FAIL-} ]] || exit 1
+hash=${path#/nix/store/}
+mkdir -p "$dir/nar"
+printf 'StoreDir: /nix/store\nWantMassQuery: 1\nPriority: 40\n' >"$dir/nix-cache-info"
+printf 'StorePath: %s\nURL: nar/x.nar.xz\nCompression: xz\n' "$path" >"$dir/${hash%%-*}.narinfo"
+printf 'nar' >"$dir/nar/x.nar.xz"

@@ -5,6 +5,7 @@
 #   tart-ci-runner once          run one VM until its runner has run one job
 #   tart-ci-runner check         read the fork PR approval policy (read-only)
 #   tart-ci-runner fetch-runner  download and verify the pinned runner archive
+#   tart-ci-runner seed-mise     export the host Nix mise closure for the guests
 #   tart-ci-runner reap          tear down runner VMs that a crash left behind
 #   tart-ci-runner print-plist   print the per-user launchd agent
 #
@@ -40,6 +41,8 @@ readonly SELF="$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
 readonly TART_CI="$SCRIPT_DIR/tart-ci"
 readonly STATE_DIR="${TART_CI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tart-ci}"
 readonly CACHE_DIR="${TART_CI_RUNNER_CACHE_DIR:-$HOME/Library/Caches/dotkit-tart-ci/runner}"
+readonly SEED_DIR="${TART_CI_MISE_SEED_DIR:-$HOME/Library/Caches/dotkit-tart-ci/mise-seed}"
+readonly SEED_LOCK="$SEED_DIR/export.lock"
 readonly LOCK="$STATE_DIR/runner$slot_suffix.lock"
 readonly JOB_PID_FILE="$STATE_DIR/runner$slot_suffix-job.pid"
 readonly RUNNER_PREFIX="${TART_CI_RUNNER_PREFIX:-tart-$(hostname -s 2>/dev/null | tr -c 'A-Za-z0-9\n' '-')}"
@@ -56,6 +59,16 @@ rm -rf "$dir"
 mkdir "$dir"
 /usr/bin/tar -xzf - -C "$dir"
 test -x "$dir/run.sh"'
+# A complete binary cache appears at the final path, or nothing does.
+readonly GUEST_SEED='set -eu
+dir=/var/tmp/dotkit-mise-seed
+tmp="$dir.partial"
+trap '\''rm -rf "$tmp"'\'' EXIT
+rm -rf "$tmp" "$dir"
+mkdir -m 0755 "$tmp"
+/usr/bin/tar -xf - -C "$tmp"
+test -f "$tmp/nix-cache-info"
+mv "$tmp" "$dir"'
 readonly GUEST_RUN='set -eu
 IFS= read -r config
 cd "${HOME:?}/actions-runner"
@@ -79,7 +92,7 @@ die() {
 }
 
 usage() {
-	sed -n '2,9s/^# \{0,1\}//p' "$SELF" >&2
+	sed -n '2,10s/^# \{0,1\}//p' "$SELF" >&2
 	exit 2
 }
 
@@ -152,6 +165,100 @@ fetch_runner() {
 		return 1
 	fi
 	mv -f "$tmp" "$file"
+}
+
+# Prints the store path of the mise that 'dotkit apply' installed for this
+# user. Reads only the profile symlink and the local store: no eval, no build.
+mise_store_path() {
+	local bin real path
+	bin="/etc/profiles/per-user/$(id -un)/bin/mise"
+	real="$(realpath "$bin" 2>/dev/null)" || return 1
+	[[ $real =~ ^(/nix/store/[0-9a-df-np-sv-z]{32}-mise-[A-Za-z0-9._+-]+)/bin/mise$ ]] || return 1
+	path="${BASH_REMATCH[1]}"
+	[[ $path != *.drv ]] || return 1
+	nix-store --check-validity "$path" >/dev/null 2>&1 || return 1
+	printf '%s' "$path"
+}
+
+seed_archive() {
+	printf '%s/%s.tar' "$SEED_DIR" "${1#/nix/store/}"
+}
+
+pid_alive() {
+	[[ $1 =~ ^[0-9]+$ ]] && kill -0 "$1" 2>/dev/null
+}
+
+# Exports the closure once per store path into a file binary cache, packs it
+# into one tar, and renames the tar into place. Both slots can call this.
+export_mise_seed() {
+	local path archive work pid entry hash
+	path="$(mise_store_path)" || {
+		log "no valid Nix mise in the per-user profile; no mise seed"
+		return 1
+	}
+	archive="$(seed_archive "$path")"
+	hash="${path#/nix/store/}"
+	hash="${hash%%-*}"
+	[[ -s $archive ]] && return 0
+	mkdir -p "$SEED_DIR" || return 1
+	if ! ln -s "$$" "$SEED_LOCK" 2>/dev/null; then
+		pid="$(readlink "$SEED_LOCK" 2>/dev/null || true)"
+		if pid_alive "$pid"; then
+			log "pid $pid is exporting the mise seed"
+			return 1
+		fi
+		rm -f "$SEED_LOCK"
+		ln -s "$$" "$SEED_LOCK" 2>/dev/null || return 1
+	fi
+	work="$SEED_DIR/.export.$$"
+	(
+		trap 'rm -rf "$work"; [[ "$(readlink "$SEED_LOCK" 2>/dev/null)" == "$$" ]] && rm -f "$SEED_LOCK"' EXIT
+		for entry in "$SEED_DIR"/.export.*; do
+			[[ -e $entry ]] && ! pid_alive "${entry##*.}" && rm -rf "$entry"
+		done
+		[[ -s $archive ]] && exit 0
+		log "exporting the closure of $path into the mise seed"
+		mkdir "$work"
+		nix --extra-experimental-features nix-command --option substitute false \
+			copy --to "file://$work/cache" "$path" </dev/null >&2 || exit 1
+		[[ -f $work/cache/nix-cache-info && -f $work/cache/$hash.narinfo ]] || {
+			log "the exported mise seed has no narinfo for $path"
+			exit 1
+		}
+		tar -cf "$work/seed.tar" -C "$work/cache" . || exit 1
+		mv -f "$work/seed.tar" "$archive" || exit 1
+		for entry in "$SEED_DIR"/*.tar; do
+			[[ $entry == "$archive" ]] || rm -f "$entry"
+		done
+		log "published the mise seed $archive"
+	)
+}
+
+# Starts the export in the background, so no job waits for it.
+start_mise_seed() {
+	local path
+	path="$(mise_store_path)" || return 0
+	[[ -s "$(seed_archive "$path")" ]] && return 0
+	pid_alive "$(readlink "$SEED_LOCK" 2>/dev/null)" && return 0
+	"$SELF" seed-mise </dev/null >&2 &
+}
+
+# The guest works without the seed, so a failure here never fails the job.
+copy_mise_seed() {
+	local vm=$1 path archive
+	path="$(mise_store_path)" || {
+		log "no valid Nix mise in the per-user profile; $vm starts without the mise seed"
+		return 0
+	}
+	archive="$(seed_archive "$path")"
+	if [[ ! -s $archive ]]; then
+		log "no mise seed for $path yet; $vm starts without it"
+		return 0
+	fi
+	log "copying the mise seed into $vm"
+	tart exec -i "$vm" /bin/sh -c "$GUEST_SEED" <"$archive" ||
+		log "could not copy the mise seed into $vm; it starts without it"
+	return 0
 }
 
 # Only VMs with the runner job prefix: other tart-ci jobs are not ours.
@@ -295,6 +402,7 @@ cmd_job() {
 	wait_for_agent "$vm" || exit 1
 	log "copying actions/runner $RUNNER_VERSION into $vm"
 	tart exec -i "$vm" /bin/sh -c "$GUEST_UNPACK" <"$archive" || die "could not unpack the runner in $vm"
+	copy_mise_seed "$vm"
 
 	load_token || exit
 	check_policy || exit
@@ -370,6 +478,7 @@ run_iteration() {
 		log "waiting for slot 1 to prepare the shared runner archive"
 		return 1
 	fi
+	start_mise_seed
 	if ! reap_vms; then
 		log "stale runner VMs remain; not starting a new one"
 		return 1
@@ -498,6 +607,7 @@ main() {
 	once) cmd_once "$@" ;;
 	check) cmd_check "$@" ;;
 	fetch-runner) (($# == 0)) || usage; fetch_runner ;;
+	seed-mise) (($# == 0)) || usage; export_mise_seed ;;
 	reap) cmd_reap "$@" ;;
 	print-plist) cmd_print_plist "$@" ;;
 	_job) require_config; cmd_job "$@" ;;

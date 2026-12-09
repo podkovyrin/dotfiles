@@ -17,6 +17,10 @@ if [[ $1 == /usr/bin/true ]]; then
 fi
 [[ $1 == /bin/sh && $2 == -c ]] || { echo "stub tart exec: unexpected $*" >&2; exit 1; }
 case $3 in
+*/var/tmp/dotkit-mise-seed*)
+	cat >"$STUB_DIR/guest-seed"
+	exit "${STUB_SEED_EXIT:-0}"
+	;;
 */usr/bin/tar*)
 	cat >"$STUB_DIR/guest-archive"
 	exit "${STUB_UNPACK_EXIT:-0}"
