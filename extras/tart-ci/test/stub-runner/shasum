@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stub shasum: content "good-archive" hashes to the pinned SHA-256.
+set -euo pipefail
+[[ $1 == -a && $2 == 256 && -f $3 ]] || exit 1
+if [[ "$(cat "$3")" == good-archive ]]; then
+	echo "$STUB_PINNED_SHA256  $3"
+else
+	echo "0000000000000000000000000000000000000000000000000000000000000000  $3"
+fi
