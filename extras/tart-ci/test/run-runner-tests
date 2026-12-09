@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Runs tart-ci-runner and tart-ci against stub Tart, curl, security, and shasum.
+# No VMs, network, keychain, or GitHub API involved.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+script="$here/../tart-ci-runner"
+token=github_pat_TESTTOKEN123
+jit=SklUU0VDUkVU
+pinned="$(sed -n 's/^readonly RUNNER_SHA256="\([0-9a-f]*\)"$/\1/p' "$script")"
+failures=0
+
+setup() {
+	STUB_DIR="$(mktemp -d)"
+	mkdir -p "$STUB_DIR/bin"
+	cp "$here"/stub-runner/{tart,curl,security,shasum} "$STUB_DIR/bin/"
+	printf '#!/bin/sh\n' >"$STUB_DIR/bin/softnet"
+	chmod 4755 "$STUB_DIR/bin/softnet"
+	printf '#!/bin/sh\necho 0\n' >"$STUB_DIR/bin/stat"
+	chmod +x "$STUB_DIR/bin/"*
+	unset STUB_POLICY STUB_POLICY_STATUS STUB_JIT_STATUS STUB_AGENT_DOWN_PROBES STUB_UNPACK_EXIT \
+		STUB_RUNNER_HANG STUB_RUNNER_EXIT STUB_DOWNLOAD_FAIL STUB_ARCHIVE_CONTENT TART_CI_RUNNER_MAX_SECONDS
+	export STUB_DIR STUB_REAL_TART="$here/stub/tart" STUB_TOKEN="$token" STUB_PINNED_SHA256="$pinned" \
+		TART_CI_STATE_DIR="$STUB_DIR/state" TART_CI_RUNNER_CACHE_DIR="$STUB_DIR/cache" \
+		TART_CI_RUNNER_PREFIX=tart-test TART_CI_RUNNER_AGENT_WAIT_SECONDS=5 \
+		TART_CI_RUNNER_BACKOFF_SECONDS=1 TART_CI_RUNNER_GRACE_SECONDS=5 \
+		PATH="$STUB_DIR/bin:/usr/bin:/bin"
+}
+
+check() {
+	local name=$1
+	shift
+	if "$@"; then
+		echo "ok   $name"
+	else
+		echo "FAIL $name"
+		failures=$((failures + 1))
+	fi
+	rm -rf "$STUB_DIR"
+}
+
+vms() { cat "$STUB_DIR/vms" 2>/dev/null; }
+requests() { cat "$STUB_DIR/requests" 2>/dev/null; }
+api_requests() { requests | sed -n 's|^\([A-Z]*\) https://api.github.com/repos/dotkit-framework/dotkit/actions/|\1 |p'; }
+registered() { api_requests | grep -q '^POST runners/generate-jitconfig$'; }
+archive() { echo "$STUB_DIR/cache/actions-runner-osx-arm64-2.338.2.tar.gz"; }
+
+# STUB_TOKEN is the stub keychain, which the test environment exports.
+token_stays_on_host() {
+	grep -v '^STUB_TOKEN=' "$STUB_DIR/exec-env" >"$STUB_DIR/exec-env.seen"
+	! grep -qF -e "$token" -e "$jit" "$STUB_DIR/calls" "$STUB_DIR/curl-argv" "$STUB_DIR/exec-env.seen"
+}
+
+no_leftovers() {
+	[[ "$(vms)" == tart-ci-base && ! -e "$STUB_DIR/state/runner-job.pid" && ! -L "$STUB_DIR/state/runner.lock" ]]
+}
+
+t_fetch_runner_downloads_once() {
+	"$script" fetch-runner 2>/dev/null && "$script" fetch-runner 2>/dev/null || return 1
+	[[ "$(grep -c 'releases/download/v2.338.2/actions-runner-osx-arm64-2.338.2.tar.gz' "$STUB_DIR/requests")" -eq 1 ]] &&
+		[[ "$(<"$(archive)")" == good-archive ]]
+}
+
+t_fetch_runner_rejects_wrong_hash() {
+	! STUB_ARCHIVE_CONTENT=evil "$script" fetch-runner 2>/dev/null &&
+		[[ -z "$(ls -A "$STUB_DIR/cache")" ]]
+}
+
+t_fetch_runner_replaces_tampered_cache() {
+	mkdir -p "$STUB_DIR/cache" && printf evil >"$(archive)"
+	"$script" fetch-runner 2>/dev/null && [[ "$(<"$(archive)")" == good-archive ]]
+}
+
+t_once_runs_one_job() {
+	"$script" once 2>/dev/null || return 1
+	local body
+	body="$(<"$STUB_DIR/jit-request")"
+	[[ "$(<"$STUB_DIR/guest-archive")" == good-archive && "$(<"$STUB_DIR/guest-jitconfig")" == "$jit" ]] &&
+		[[ "$(api_requests)" == "GET permissions/fork-pr-contributor-approval
+GET runners?per_page=100
+POST runners/generate-jitconfig" ]] &&
+		jq -e '(.name | test("^tart-test-ghr-[0-9]+-[0-9]+-[0-9]+$")) and .labels == ["dotkit-tart"] and .runner_group_id == 1' \
+			<<<"$body" >/dev/null &&
+		grep -Fxq "header = \"Authorization: Bearer $token\"" "$STUB_DIR/curl-config" &&
+		grep -q '^tart run --no-graphics --no-audio --no-clipboard --net-softnet tart-ci-job-ghr-' "$STUB_DIR/calls" &&
+		token_stays_on_host && no_leftovers
+}
+
+t_once_unpacks_before_registering() {
+	STUB_UNPACK_EXIT=1 "$script" once 2>/dev/null
+	[[ $? -eq 1 ]] && [[ -z "$(api_requests)" ]] && no_leftovers
+}
+
+t_once_refuses_other_policy() {
+	STUB_POLICY=first_time_contributors "$script" once 2>/dev/null
+	[[ $? -eq 78 ]] && ! registered && [[ "$(api_requests)" == "GET permissions/fork-pr-contributor-approval" ]] &&
+		no_leftovers
+}
+
+t_once_refuses_bad_credentials() {
+	STUB_POLICY_STATUS=401 "$script" once 2>/dev/null
+	[[ $? -eq 78 ]] || return 1
+	STUB_POLICY_STATUS=404 "$script" once 2>/dev/null
+	[[ $? -eq 78 ]] && ! registered && no_leftovers
+}
+
+t_once_retries_server_errors() {
+	STUB_POLICY_STATUS=502 "$script" once 2>/dev/null
+	[[ $? -eq 1 ]] && ! registered && no_leftovers
+}
+
+t_once_refuses_without_token() {
+	STUB_TOKEN="" "$script" once 2>/dev/null
+	[[ $? -eq 78 && -z "$(api_requests)" ]] && no_leftovers
+}
+
+t_once_refuses_malformed_token() {
+	STUB_TOKEN='x" -o /tmp/x' "$script" once 2>/dev/null
+	[[ $? -eq 78 && -z "$(api_requests)" ]] && no_leftovers
+}
+
+t_once_retries_failed_registration() {
+	STUB_JIT_STATUS=422 "$script" once 2>/dev/null
+	[[ $? -eq 1 && ! -e "$STUB_DIR/guest-jitconfig" ]] && no_leftovers
+}
+
+t_once_reaps_only_runner_vms() {
+	"$here/../tart-ci" prepare >/dev/null || return 1
+	printf '%s\n' tart-ci-job-ghr-old tart-ci-job-other >>"$STUB_DIR/vms"
+	"$script" once 2>/dev/null || return 1
+	[[ "$(vms)" == "tart-ci-base
+tart-ci-job-other" ]]
+}
+
+t_once_reaps_only_stale_runners_of_this_host() {
+	cat >"$STUB_DIR/runners.json" <<'EOF'
+{"total_count":5,"runners":[
+ {"id":1,"name":"tart-test-ghr-1-1-1","status":"offline","busy":false},
+ {"id":2,"name":"tart-test-ghr-2-2-2","status":"online","busy":false},
+ {"id":3,"name":"tart-test-ghr-3-3-3","status":"offline","busy":true},
+ {"id":4,"name":"tart-other-ghr-4-4-4","status":"offline","busy":false},
+ {"id":5,"name":"tart-test2-ghr-5-5-5","status":"offline","busy":false}]}
+EOF
+	"$script" once 2>/dev/null || return 1
+	[[ "$(api_requests)" == "GET permissions/fork-pr-contributor-approval
+GET runners?per_page=100
+DELETE runners/1
+POST runners/generate-jitconfig" ]]
+}
+
+t_once_waits_for_guest_agent() {
+	STUB_AGENT_DOWN_PROBES=2 "$script" once 2>/dev/null && [[ "$(<"$STUB_DIR/agent-probes")" -eq 3 ]]
+}
+
+t_once_fails_without_guest_agent() {
+	STUB_AGENT_DOWN_PROBES=100 TART_CI_RUNNER_AGENT_WAIT_SECONDS=1 "$script" once 2>/dev/null
+	[[ $? -eq 1 && -z "$(api_requests)" ]] && no_leftovers
+}
+
+t_guest_status_cannot_stop_service() {
+	STUB_RUNNER_EXIT=78 "$script" once 2>/dev/null
+	[[ $? -eq 1 ]] && no_leftovers
+}
+
+t_long_job_is_stopped() {
+	local start=$SECONDS
+	STUB_RUNNER_HANG=1 TART_CI_RUNNER_MAX_SECONDS=1 "$script" once 2>/dev/null
+	local rc=$?
+	[[ $rc -ne 0 && $rc -ne 78 ]] && ((SECONDS - start < 15)) && no_leftovers
+}
+
+t_serve_stops_on_refusal() {
+	STUB_POLICY=first_time_contributors "$script" serve 2>/dev/null &
+	local pid=$!
+	for _ in $(seq 100); do
+		kill -0 "$pid" 2>/dev/null || break
+		sleep 0.2
+	done
+	kill -0 "$pid" 2>/dev/null && { kill -TERM "$pid"; wait "$pid"; return 1; }
+	wait "$pid" || return 1
+	[[ "$(api_requests)" == "GET permissions/fork-pr-contributor-approval" ]] && no_leftovers
+}
+
+t_serve_stops_on_term() {
+	STUB_RUNNER_HANG=1 "$script" serve 2>/dev/null &
+	local pid=$!
+	for _ in $(seq 100); do
+		[[ -e "$STUB_DIR/guest-jitconfig" ]] && break
+		sleep 0.2
+	done
+	[[ -e "$STUB_DIR/guest-jitconfig" ]] || { kill "$pid"; return 1; }
+	kill -TERM "$pid"
+	wait "$pid" && no_leftovers && [[ "$(grep -c '^POST' "$STUB_DIR/requests")" -eq 1 ]]
+}
+
+t_lock_allows_one_instance() {
+	mkdir -p "$STUB_DIR/state" && ln -s "$$" "$STUB_DIR/state/runner.lock"
+	! "$script" once 2>/dev/null && [[ ! -e "$STUB_DIR/calls" ]] || return 1
+	rm "$STUB_DIR/state/runner.lock" && ln -s 999999 "$STUB_DIR/state/runner.lock"
+	"$script" once 2>/dev/null && no_leftovers
+}
+
+t_job_runs_only_under_tart_ci() {
+	! "$script" _job ghr-1 2>/dev/null && ! TART_CI_VM=other "$script" _job ghr-1 2>/dev/null &&
+		[[ ! -e "$STUB_DIR/calls" && ! -e "$STUB_DIR/requests" ]]
+}
+
+t_rejects_bad_prefix() {
+	! TART_CI_RUNNER_PREFIX='bad prefix' "$script" once 2>/dev/null && [[ ! -e "$STUB_DIR/calls" ]]
+}
+
+t_print_plist() {
+	local plist="$STUB_DIR/agent.plist" path
+	"$script" print-plist >"$plist" && plutil -lint -s "$plist" || return 1
+	path="$(plutil -extract EnvironmentVariables.PATH raw "$plist")"
+	[[ "$(plutil -extract ProgramArguments.0 raw "$plist")" == "$(cd "$here/.." && pwd -P)/tart-ci-runner" ]] &&
+		[[ "$(plutil -extract ProgramArguments.1 raw "$plist")" == serve ]] &&
+		[[ "$(plutil -extract KeepAlive.SuccessfulExit raw "$plist")" == false ]] &&
+		[[ $path == "/Library/DotkitTartCI/bin:/etc/profiles/per-user/$(id -un)/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:"* ]] &&
+		[[ $path != *Caches* ]]
+}
+
+for t in $(declare -F | awk '{print $3}' | grep '^t_'); do
+	setup
+	check "${t#t_}" "$t"
+done
+
+((failures == 0)) || { echo "$failures failed"; exit 1; }
+echo "all passed"

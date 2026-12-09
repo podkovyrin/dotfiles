@@ -25,7 +25,7 @@ run)
 	while :; do sleep 0.1; done
 	;;
 ip)
-	[[ -n ${STUB_IP_FAIL:-} ]] && exit 1
+	[[ -n ${STUB_IP_FAIL:-} || -n ${STUB_RUN_EXIT_EARLY:-} ]] && exit 1
 	echo 192.168.64.2
 	;;
 stop) ;;

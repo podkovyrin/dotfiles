@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Stub curl: serves the runner download and the GitHub API calls of tart-ci-runner.
+set -euo pipefail
+printf '%s\n' "$*" >>"$STUB_DIR/curl-argv"
+method=GET body="" out="" config="" write_out="" url=""
+while (($#)); do
+	case $1 in
+	-X) method=$2; shift ;;
+	--data-binary) body=$2; shift ;;
+	-o) out=$2; shift ;;
+	-K) [[ $2 == - ]] && config="$(cat)"; shift ;;
+	-w) write_out=$2; shift ;;
+	-H | --proto | --proto-redir | --retry | --max-time) shift ;;
+	-*) ;;
+	*) url=$1 ;;
+	esac
+	shift
+done
+printf '%s %s\n' "$method" "$url" >>"$STUB_DIR/requests"
+printf '%s\n' "$config" >>"$STUB_DIR/curl-config"
+
+if [[ $url == https://github.com/actions/runner/releases/download/* ]]; then
+	[[ -n ${STUB_DOWNLOAD_FAIL:-} ]] && exit 22
+	printf '%s' "${STUB_ARCHIVE_CONTENT:-good-archive}" >"$out"
+	exit 0
+fi
+
+api=${url#https://api.github.com}
+status=200 response='{}'
+case "$method $api" in
+"GET /repos/dotkit-framework/dotkit/actions/permissions/fork-pr-contributor-approval")
+	status=${STUB_POLICY_STATUS:-200}
+	response="{\"approval_policy\":\"${STUB_POLICY:-all_external_contributors}\"}"
+	[[ $status == 200 ]] || response='{"message":"Bad credentials"}'
+	;;
+"GET /repos/dotkit-framework/dotkit/actions/runners?per_page=100")
+	response="$(cat "$STUB_DIR/runners.json" 2>/dev/null || echo '{"total_count":0,"runners":[]}')"
+	;;
+"POST /repos/dotkit-framework/dotkit/actions/runners/generate-jitconfig")
+	printf '%s\n' "$body" >"$STUB_DIR/jit-request"
+	status=${STUB_JIT_STATUS:-201}
+	response='{"runner":{"id":42},"encoded_jit_config":"SklUU0VDUkVU"}'
+	;;
+"DELETE /repos/dotkit-framework/dotkit/actions/runners/"*)
+	status=204 response=''
+	;;
+*) status=404 response='{"message":"Not Found"}' ;;
+esac
+printf '%s' "$response"
+[[ -z $write_out ]] || printf '\n%s' "$status"

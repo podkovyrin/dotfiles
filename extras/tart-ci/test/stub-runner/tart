@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Wraps test/stub/tart and adds "tart exec" for a guest with the Tart Guest Agent.
+set -euo pipefail
+[[ $1 == exec ]] || exec "$STUB_REAL_TART" "$@"
+printf 'tart %s\n' "${*//$'\n'/ }" >>"$STUB_DIR/calls"
+env >>"$STUB_DIR/exec-env"
+shift
+[[ $1 == -i ]] && shift
+vm=$1
+shift
+grep -Fxq -- "$vm" "$STUB_DIR/vms" || { echo "$vm is not running" >&2; exit 1; }
+if [[ $1 == /usr/bin/true ]]; then
+	n=$(($(cat "$STUB_DIR/agent-probes" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$STUB_DIR/agent-probes"
+	((n > ${STUB_AGENT_DOWN_PROBES:-0})) || { echo "is the Tart Guest Agent running?" >&2; exit 1; }
+	exit 0
+fi
+[[ $1 == /bin/sh && $2 == -c ]] || { echo "stub tart exec: unexpected $*" >&2; exit 1; }
+case $3 in
+*/usr/bin/tar*)
+	cat >"$STUB_DIR/guest-archive"
+	exit "${STUB_UNPACK_EXIT:-0}"
+	;;
+*run.sh*)
+	IFS= read -r config
+	printf '%s\n' "$config" >"$STUB_DIR/guest-jitconfig"
+	if [[ -n ${STUB_RUNNER_HANG:-} ]]; then
+		while :; do sleep 0.1; done
+	fi
+	exit "${STUB_RUNNER_EXIT:-0}"
+	;;
+*) echo "stub tart exec: unexpected script" >&2; exit 1 ;;
+esac

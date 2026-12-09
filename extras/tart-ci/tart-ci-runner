@@ -1,0 +1,495 @@
+#!/usr/bin/env bash
+# Disposable GitHub Actions runners for dotkit-framework/dotkit on Tart VMs.
+#
+#   tart-ci-runner serve         keep one ready VM, one job per VM, until stopped
+#   tart-ci-runner once          run one VM until its runner has run one job
+#   tart-ci-runner check         read the fork PR approval policy (read-only)
+#   tart-ci-runner fetch-runner  download and verify the pinned runner archive
+#   tart-ci-runner reap          tear down runner VMs that a crash left behind
+#   tart-ci-runner print-plist   print the per-user launchd agent
+#
+# runner.md describes the security model and the credential setup.
+set -euo pipefail
+
+readonly REPO="dotkit-framework/dotkit"
+readonly RUNNER_LABEL="dotkit-tart"
+readonly RUNNER_GROUP_ID=1
+readonly RUNNER_VERSION="2.338.2"
+readonly RUNNER_SHA256="25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388"
+readonly RUNNER_URL="https://github.com/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-osx-arm64-$RUNNER_VERSION.tar.gz"
+readonly REQUIRED_APPROVAL_POLICY="all_external_contributors"
+readonly API_URL="https://api.github.com"
+readonly API_VERSION="2026-03-10"
+readonly KEYCHAIN_SERVICE="dotkit-tart-ci-runner"
+readonly LAUNCHD_LABEL="dotkit.tart-ci-runner"
+readonly JOB_ID_PREFIX="ghr-"
+readonly JOB_VM_PREFIX="tart-ci-job-"
+readonly EX_REFUSED=78
+readonly MIN_JOB_SECONDS=60
+readonly MAX_BACKOFF_SECONDS=900
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+readonly SCRIPT_DIR
+readonly SELF="$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
+readonly TART_CI="$SCRIPT_DIR/tart-ci"
+readonly STATE_DIR="${TART_CI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tart-ci}"
+readonly CACHE_DIR="${TART_CI_RUNNER_CACHE_DIR:-$HOME/Library/Caches/dotkit-tart-ci/runner}"
+readonly LOCK="$STATE_DIR/runner.lock"
+readonly JOB_PID_FILE="$STATE_DIR/runner-job.pid"
+readonly RUNNER_PREFIX="${TART_CI_RUNNER_PREFIX:-tart-$(hostname -s 2>/dev/null | tr -c 'A-Za-z0-9\n' '-')}"
+readonly MAX_SECONDS="${TART_CI_RUNNER_MAX_SECONDS:-86400}"
+readonly AGENT_WAIT_SECONDS="${TART_CI_RUNNER_AGENT_WAIT_SECONDS:-180}"
+readonly BACKOFF_SECONDS="${TART_CI_RUNNER_BACKOFF_SECONDS:-30}"
+readonly GRACE_SECONDS="${TART_CI_RUNNER_GRACE_SECONDS:-120}"
+
+# Run in the guest through the Tart Guest Agent. The JIT config arrives on
+# standard input, so it never shows in a host process list.
+readonly GUEST_UNPACK='set -eu
+dir="${HOME:?}/actions-runner"
+rm -rf "$dir"
+mkdir "$dir"
+/usr/bin/tar -xzf - -C "$dir"
+test -x "$dir/run.sh"'
+readonly GUEST_RUN='set -eu
+IFS= read -r config
+cd "${HOME:?}/actions-runner"
+exec ./run.sh --jitconfig "$config"'
+
+STOPPING=0
+TOKEN=""
+JIT_CONFIG=""
+API_STATUS=""
+API_BODY=""
+JOB_PID=""
+GUEST_PID=""
+
+log() {
+	printf '%s tart-ci-runner: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >&2
+}
+
+die() {
+	log "$*"
+	exit 1
+}
+
+usage() {
+	sed -n '2,9s/^# \{0,1\}//p' "$SELF" >&2
+	exit 2
+}
+
+pause() {
+	sleep "$1" &
+	local pid=$!
+	wait "$pid" || true
+	kill "$pid" 2>/dev/null || true
+}
+
+require_config() {
+	[[ $RUNNER_PREFIX =~ ^[A-Za-z0-9][A-Za-z0-9-]{0,31}$ ]] ||
+		die "runner name prefix '$RUNNER_PREFIX' is not valid; set TART_CI_RUNNER_PREFIX"
+	local value
+	for value in "$MAX_SECONDS" "$AGENT_WAIT_SECONDS" "$BACKOFF_SECONDS" "$GRACE_SECONDS"; do
+		[[ $value =~ ^[0-9]+$ ]] || die "'$value' is not a number of seconds"
+	done
+	command -v jq >/dev/null || die "jq is not on PATH"
+}
+
+acquire_lock() {
+	mkdir -p "$STATE_DIR"
+	if ! ln -s "$$" "$LOCK" 2>/dev/null; then
+		local pid
+		pid="$(readlink "$LOCK" 2>/dev/null || true)"
+		if [[ $pid =~ ^[0-9]+$ ]] && kill -0 "$pid" 2>/dev/null; then
+			die "another tart-ci-runner (pid $pid) holds $LOCK"
+		fi
+		log "removing stale lock of pid ${pid:-unknown}"
+		rm -f "$LOCK"
+		ln -s "$$" "$LOCK" 2>/dev/null || die "could not take $LOCK"
+	fi
+	trap release_lock EXIT
+}
+
+release_lock() {
+	[[ "$(readlink "$LOCK" 2>/dev/null)" == "$$" ]] && rm -f "$LOCK"
+	return 0
+}
+
+archive_path() {
+	printf '%s/actions-runner-osx-arm64-%s.tar.gz' "$CACHE_DIR" "$RUNNER_VERSION"
+}
+
+archive_ok() {
+	local sum
+	sum="$(shasum -a 256 "$1" 2>/dev/null)" || return 1
+	[[ ${sum%% *} == "$RUNNER_SHA256" ]]
+}
+
+fetch_runner() {
+	local file tmp
+	file="$(archive_path)"
+	if [[ -f $file ]]; then
+		archive_ok "$file" && return 0
+		log "cached $file does not match the pinned SHA-256; deleting it"
+		rm -f "$file"
+	fi
+	mkdir -p "$CACHE_DIR"
+	tmp="$file.partial.$$"
+	log "downloading actions/runner $RUNNER_VERSION"
+	if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 900 -o "$tmp" "$RUNNER_URL"; then
+		rm -f "$tmp"
+		log "runner download failed"
+		return 1
+	fi
+	if ! archive_ok "$tmp"; then
+		rm -f "$tmp"
+		log "downloaded runner archive does not match the pinned SHA-256"
+		return 1
+	fi
+	mv -f "$tmp" "$file"
+}
+
+# Only VMs with the runner job prefix: other tart-ci jobs are not ours.
+reap_vms() {
+	local names vm failed=0
+	names="$("$TART_CI" list-jobs)" || return 1
+	while IFS= read -r vm; do
+		[[ $vm == "$JOB_VM_PREFIX$JOB_ID_PREFIX"* ]] || continue
+		log "tearing down stale VM $vm"
+		"$TART_CI" teardown "${vm#"$JOB_VM_PREFIX"}" || failed=1
+	done <<<"$names"
+	rm -f "$JOB_PID_FILE"
+	return "$failed"
+}
+
+load_token() {
+	TOKEN="$(security find-generic-password -s "$KEYCHAIN_SERVICE" -a "$REPO" -w 2>/dev/null)" || TOKEN=""
+	if [[ -z $TOKEN ]]; then
+		log "refusing: no keychain item with service $KEYCHAIN_SERVICE and account $REPO; see runner.md"
+		return "$EX_REFUSED"
+	fi
+	if [[ ! $TOKEN =~ ^[A-Za-z0-9_]+$ ]]; then
+		TOKEN=""
+		log "refusing: the keychain token has characters that a GitHub token does not have"
+		return "$EX_REFUSED"
+	fi
+}
+
+# The token goes to curl on standard input, never in argv or the environment.
+api() {
+	local method=$1 path=$2 body=${3-} raw
+	raw="$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+		curl -sS --proto '=https' --max-time 60 -X "$method" \
+			-H 'Accept: application/vnd.github+json' -H "X-GitHub-Api-Version: $API_VERSION" \
+			${body:+-H 'Content-Type: application/json' --data-binary "$body"} \
+			-K - -w '\n%{http_code}' "$API_URL$path")" || true
+	API_STATUS="${raw##*$'\n'}"
+	API_BODY="${raw%$'\n'*}"
+	[[ $API_STATUS =~ ^[0-9]{3}$ ]] || API_STATUS=000
+}
+
+# Logs the failure. Returns EX_REFUSED when retrying cannot help.
+api_failure() {
+	local message
+	message="$(printf '%s' "$API_BODY" | jq -r '.message? // empty' 2>/dev/null)" || message=""
+	log "$1 failed: HTTP $API_STATUS${message:+ ($message)}"
+	case $API_STATUS in
+	401 | 404) return "$EX_REFUSED" ;;
+	403) [[ $message == *"rate limit"* ]] && return 1 || return "$EX_REFUSED" ;;
+	*) return 1 ;;
+	esac
+}
+
+check_policy() {
+	local policy
+	api GET "/repos/$REPO/actions/permissions/fork-pr-contributor-approval"
+	if [[ $API_STATUS != 200 ]]; then
+		api_failure "reading the fork PR approval policy" || return
+	fi
+	policy="$(printf '%s' "$API_BODY" | jq -r '.approval_policy? // empty' 2>/dev/null)" || policy=""
+	if [[ $policy != "$REQUIRED_APPROVAL_POLICY" ]]; then
+		log "refusing: the fork PR approval policy of $REPO is '${policy:-unknown}', not $REQUIRED_APPROVAL_POLICY"
+		return "$EX_REFUSED"
+	fi
+	log "fork PR approval policy of $REPO is $policy"
+}
+
+# Removes offline, idle runners of this host that a crash left registered.
+reap_runners() {
+	local stale id name
+	api GET "/repos/$REPO/actions/runners?per_page=100"
+	if [[ $API_STATUS != 200 ]]; then
+		api_failure "listing runners" || true
+		return 0
+	fi
+	stale="$(printf '%s' "$API_BODY" | jq -r --arg prefix "$RUNNER_PREFIX-$JOB_ID_PREFIX" '
+		.runners[]?
+		| select((.name | startswith($prefix)) and .status == "offline" and .busy == false)
+		| "\(.id) \(.name)"' 2>/dev/null)" || {
+		log "could not parse the runner list"
+		return 0
+	}
+	while read -r id name; do
+		[[ $id =~ ^[0-9]+$ ]] || continue
+		api DELETE "/repos/$REPO/actions/runners/$id"
+		if [[ $API_STATUS == 204 ]]; then
+			log "removed stale runner $name"
+		else
+			api_failure "removing stale runner $name" || true
+		fi
+	done <<<"$stale"
+}
+
+register_runner() {
+	local name=$1 body
+	body="$(jq -cn --arg name "$name" --arg label "$RUNNER_LABEL" --argjson group "$RUNNER_GROUP_ID" \
+		'{name: $name, runner_group_id: $group, labels: [$label], work_folder: "_work"}')" || return 1
+	api POST "/repos/$REPO/actions/runners/generate-jitconfig" "$body"
+	if [[ $API_STATUS != 201 ]]; then
+		api_failure "registering runner $name" || return
+	fi
+	JIT_CONFIG="$(printf '%s' "$API_BODY" | jq -r '.encoded_jit_config? // empty' 2>/dev/null)" || JIT_CONFIG=""
+	API_BODY=""
+	if [[ ! $JIT_CONFIG =~ ^[A-Za-z0-9+/=]+$ ]]; then
+		JIT_CONFIG=""
+		log "the registration response for $name has no usable JIT config"
+		return 1
+	fi
+	log "registered runner $name"
+}
+
+wait_for_agent() {
+	local vm=$1 deadline=$((SECONDS + AGENT_WAIT_SECONDS))
+	until tart exec "$vm" /usr/bin/true </dev/null >/dev/null 2>&1; do
+		if ((SECONDS >= deadline)); then
+			log "the Tart Guest Agent in $vm did not answer within ${AGENT_WAIT_SECONDS}s"
+			return 1
+		fi
+		sleep 1
+	done
+}
+
+on_job_signal() {
+	[[ -n $GUEST_PID ]] && kill "$GUEST_PID" 2>/dev/null
+	exit 143
+}
+
+# Runs on the host as the command of 'tart-ci run', after the VM has booted.
+cmd_job() {
+	(($# == 1)) || usage
+	local job_id=$1 vm name archive rc=0
+	vm="$JOB_VM_PREFIX$job_id"
+	name="$RUNNER_PREFIX-$job_id"
+	[[ $job_id == "$JOB_ID_PREFIX"* && ${TART_CI_VM-} == "$vm" ]] || die "_job runs only under 'tart-ci run'"
+	trap 'rm -f "$JOB_PID_FILE"' EXIT
+	trap on_job_signal TERM INT
+	echo "$$" >"$JOB_PID_FILE"
+
+	archive="$(archive_path)"
+	archive_ok "$archive" || die "$archive is missing or does not match the pinned SHA-256"
+	wait_for_agent "$vm" || exit 1
+	log "copying actions/runner $RUNNER_VERSION into $vm"
+	tart exec -i "$vm" /bin/sh -c "$GUEST_UNPACK" <"$archive" || die "could not unpack the runner in $vm"
+
+	load_token || exit
+	check_policy || exit
+	reap_runners
+	register_runner "$name" || exit
+	TOKEN=""
+
+	log "starting runner $name in $vm"
+	printf '%s\n' "$JIT_CONFIG" | tart exec -i "$vm" /bin/sh -c "$GUEST_RUN" &
+	GUEST_PID=$!
+	JIT_CONFIG=""
+	wait "$GUEST_PID" || rc=$?
+	GUEST_PID=""
+	# A status from the guest must not stop the service, so it is never EX_REFUSED.
+	((rc == 0)) || die "runner $name exited with status $rc"
+	log "runner $name finished"
+}
+
+signal_job() {
+	local signal=$1 pid
+	kill -s "$signal" "$JOB_PID" 2>/dev/null || true
+	pid="$(cat "$JOB_PID_FILE" 2>/dev/null || true)"
+	if [[ $pid =~ ^[0-9]+$ ]]; then
+		kill -s "$signal" "$pid" 2>/dev/null || true
+		return 0
+	fi
+	return 1
+}
+
+# tart-ci gets TERM once: a second TERM would interrupt its teardown.
+run_job() {
+	local job_id=$1 started=$SECONDS stop_at=0 job_signalled=0 rc=0
+	"$TART_CI" run "$job_id" -- "$SELF" _job "$job_id" &
+	JOB_PID=$!
+	while kill -0 "$JOB_PID" 2>/dev/null; do
+		if ((stop_at == 0)); then
+			if ((STOPPING)); then
+				log "stopping job $job_id"
+				stop_at=$SECONDS
+			elif ((MAX_SECONDS > 0 && SECONDS - started >= MAX_SECONDS)); then
+				log "job $job_id ran for ${MAX_SECONDS}s; stopping it"
+				stop_at=$SECONDS
+			fi
+			if ((stop_at)); then
+				kill -s TERM "$JOB_PID" 2>/dev/null || true
+			fi
+		fi
+		if ((stop_at && !job_signalled)); then
+			local pid
+			pid="$(cat "$JOB_PID_FILE" 2>/dev/null || true)"
+			if [[ $pid =~ ^[0-9]+$ ]]; then
+				kill -s TERM "$pid" 2>/dev/null || true
+				job_signalled=1
+			fi
+		fi
+		if ((stop_at && SECONDS - stop_at >= GRACE_SECONDS)); then
+			log "job $job_id did not stop within ${GRACE_SECONDS}s; killing it"
+			signal_job KILL || true
+		fi
+		pause 1
+	done
+	wait "$JOB_PID" || rc=$?
+	JOB_PID=""
+	return "$rc"
+}
+
+run_iteration() {
+	local job_id rc=0
+	"$TART_CI" prepare >&2 || return 1
+	fetch_runner || return 1
+	if ! reap_vms; then
+		log "stale runner VMs remain; not starting a new one"
+		return 1
+	fi
+	((STOPPING)) && return 0
+	job_id="$JOB_ID_PREFIX$(date +%s)-$$-$RANDOM"
+	run_job "$job_id" || rc=$?
+	case $rc in
+	0) return 0 ;;
+	"$EX_REFUSED") return "$EX_REFUSED" ;;
+	*) return 1 ;;
+	esac
+}
+
+cmd_serve() {
+	(($# == 0)) || usage
+	require_config
+	acquire_lock
+	trap 'STOPPING=1' TERM INT
+	log "serving $REPO: label $RUNNER_LABEL, runners $RUNNER_PREFIX-$JOB_ID_PREFIX*, actions/runner $RUNNER_VERSION"
+	local rc started delay=$BACKOFF_SECONDS
+	while ((STOPPING == 0)); do
+		started=$SECONDS
+		rc=0
+		run_iteration || rc=$?
+		((STOPPING)) && break
+		if ((rc == EX_REFUSED)); then
+			# Exit 0, so that launchd (KeepAlive SuccessfulExit=false) does not restart us.
+			log "stopped; fix the cause above, then restart the agent"
+			break
+		fi
+		if ((rc == 0 && SECONDS - started >= MIN_JOB_SECONDS)); then
+			delay=$BACKOFF_SECONDS
+			continue
+		fi
+		log "next attempt in ${delay}s"
+		pause "$delay"
+		delay=$((delay * 2 > MAX_BACKOFF_SECONDS ? MAX_BACKOFF_SECONDS : delay * 2))
+	done
+	reap_vms || log "could not tear down all runner VMs"
+}
+
+cmd_once() {
+	(($# == 0)) || usage
+	require_config
+	acquire_lock
+	trap 'STOPPING=1' TERM INT
+	local rc=0
+	run_iteration || rc=$?
+	exit "$rc"
+}
+
+cmd_check() {
+	(($# == 0)) || usage
+	require_config
+	load_token || exit
+	check_policy || exit
+	TOKEN=""
+}
+
+cmd_reap() {
+	(($# == 0)) || usage
+	require_config
+	acquire_lock
+	reap_vms
+}
+
+cmd_print_plist() {
+	(($# == 0)) || usage
+	local login path
+	login="$(id -un)"
+	path="/Library/DotkitTartCI/bin:/etc/profiles/per-user/$login/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+	local log_file="$HOME/Library/Logs/dotkit-tart-ci-runner.log" value
+	for value in "$SELF" "$path" "$log_file"; do
+		[[ $value != *[\&\<\>]* ]] || die "cannot write '$value' into a plist"
+	done
+	cat <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>$LAUNCHD_LABEL</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>$SELF</string>
+		<string>serve</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>$path</string>
+	</dict>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>ProcessType</key>
+	<string>Standard</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<dict>
+		<key>SuccessfulExit</key>
+		<false/>
+	</dict>
+	<key>ThrottleInterval</key>
+	<integer>60</integer>
+	<key>ExitTimeOut</key>
+	<integer>$((GRACE_SECONDS + 60))</integer>
+	<key>StandardOutPath</key>
+	<string>$log_file</string>
+	<key>StandardErrorPath</key>
+	<string>$log_file</string>
+</dict>
+</plist>
+EOF
+}
+
+main() {
+	(($# >= 1)) || usage
+	local cmd=$1
+	shift
+	case $cmd in
+	serve) cmd_serve "$@" ;;
+	once) cmd_once "$@" ;;
+	check) cmd_check "$@" ;;
+	fetch-runner) (($# == 0)) || usage; fetch_runner ;;
+	reap) cmd_reap "$@" ;;
+	print-plist) cmd_print_plist "$@" ;;
+	_job) require_config; cmd_job "$@" ;;
+	*) usage ;;
+	esac
+}
+
+main "$@"

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stub security: one generic password, the token in $STUB_TOKEN.
+set -euo pipefail
+[[ "$*" == "find-generic-password -s dotkit-tart-ci-runner -a dotkit-framework/dotkit -w" && -n ${STUB_TOKEN:-} ]] ||
+	{ echo "security: The specified item could not be found in the keychain." >&2; exit 44; }
+printf '%s\n' "$STUB_TOKEN"
