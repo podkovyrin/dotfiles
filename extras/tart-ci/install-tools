@@ -6,9 +6,10 @@ set -euo pipefail
   exit 1
 }
 here=$(cd -- "$(dirname "$0")" && pwd -P)
-tools="$HOME/Library/Caches/dotkit-tart-ci"
-mkdir -p "$tools"
-NIXPKGS_ALLOW_UNFREE=1 nix build --impure --inputs-from "$here/../../nix" nixpkgs#tart -o "$tools/tool"
+command -v tart >/dev/null || {
+  echo 'Tart is missing. Run dotkit apply first.' >&2
+  exit 1
+}
 
 # Keep the privileged helper out of Homebrew and the writable user profile.
 version=0.26.0
@@ -20,4 +21,4 @@ curl -fsSL --proto '=https' --proto-redir '=https' "https://github.com/openai/so
 (cd "$tmp" && printf '%s  softnet.tar.gz\n' "$sha" | shasum -a 256 -c - && tar -xzf softnet.tar.gz softnet)
 sudo /usr/bin/install -d -o root -g wheel -m 0755 /Library/DotkitTartCI "$priv"
 sudo /usr/bin/install -o root -g admin -m 4750 "$tmp/softnet" "$priv/softnet"
-PATH="$tools/tool/bin:$priv:$PATH" "$here/tart-ci" prepare
+PATH="$priv:$PATH" "$here/tart-ci" prepare

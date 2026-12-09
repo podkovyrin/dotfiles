@@ -30,3 +30,4 @@ vhs
 
 switchaudio-osx
 git-filter-repo
+tart
