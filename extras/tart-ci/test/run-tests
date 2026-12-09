@@ -1,0 +1,116 @@
+#!/usr/bin/env bash
+# Runs tart-ci against a stub Tart. No VMs, network, or sudo involved.
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+script="$here/../tart-ci"
+digest="ghcr.io/cirruslabs/macos-tahoe-base@sha256:f747a1980f560701c3f91ea5559371df4d12d2ff78a4b0bf34ba2d48135bb51a"
+failures=0
+
+setup() {
+	STUB_DIR="$(mktemp -d)"
+	mkdir -p "$STUB_DIR/bin"
+	cp "$here/stub/tart" "$STUB_DIR/bin/tart"
+	printf '#!/bin/sh\n' >"$STUB_DIR/bin/softnet"
+	chmod 4755 "$STUB_DIR/bin/softnet"
+	printf '#!/bin/sh\necho "${STUB_SOFTNET_UID:-0}"\n' >"$STUB_DIR/bin/stat"
+	chmod +x "$STUB_DIR/bin/tart" "$STUB_DIR/bin/stat"
+	export STUB_DIR TART_CI_STATE_DIR="$STUB_DIR/state" PATH="$STUB_DIR/bin:/usr/bin:/bin"
+	unset STUB_RUN_EXIT_EARLY STUB_IP_FAIL STUB_DELETE_FAIL STUB_SOFTNET_UID
+}
+
+check() {
+	local name=$1
+	shift
+	if "$@"; then
+		echo "ok   $name"
+	else
+		echo "FAIL $name"
+		failures=$((failures + 1))
+	fi
+	rm -rf "$STUB_DIR"
+}
+
+vms() { cat "$STUB_DIR/vms" 2>/dev/null; }
+
+t_prepare_pulls_once() {
+	"$script" prepare >/dev/null && "$script" prepare >/dev/null || return 1
+	[[ "$(wc -l <"$STUB_DIR/pulls")" -eq 1 && "$(<"$STUB_DIR/pulls")" == "$digest" ]] &&
+		[[ "$(vms)" == tart-ci-base ]]
+}
+
+t_prepare_refuses_unrecorded_base() {
+	echo tart-ci-base >"$STUB_DIR/vms"
+	! "$script" prepare 2>/dev/null && [[ ! -e "$STUB_DIR/pulls" ]]
+}
+
+t_run_success_tears_down() {
+	"$script" prepare >/dev/null || return 1
+	local out
+	out="$("$script" run job1 -- sh -c 'echo "$TART_CI_VM $TART_CI_VM_IP"')" || return 1
+	[[ $out == "tart-ci-job-job1 192.168.64.2" ]] &&
+		[[ "$(vms)" == tart-ci-base ]] &&
+		grep -Fxq "tart clone tart-ci-base tart-ci-job-job1" "$STUB_DIR/calls" &&
+		grep -Fxq "tart run --no-graphics --no-audio --no-clipboard --net-softnet tart-ci-job-job1" "$STUB_DIR/calls" &&
+		! grep -q -- "--dir" "$STUB_DIR/calls" &&
+		[[ "$(wc -l <"$STUB_DIR/pulls")" -eq 1 ]]
+}
+
+t_run_failure_propagates_and_tears_down() {
+	"$script" prepare >/dev/null || return 1
+	"$script" run job2 -- sh -c 'exit 7'
+	[[ $? -eq 7 && "$(vms)" == tart-ci-base ]]
+}
+
+t_run_requires_local_base() {
+	! "$script" run job3 -- true 2>/dev/null &&
+		! grep -q "tart clone" "$STUB_DIR/calls" && [[ ! -e "$STUB_DIR/pulls" ]]
+}
+
+t_run_refuses_without_softnet() {
+	"$script" prepare >/dev/null || return 1
+	rm "$STUB_DIR/bin/softnet"
+	! "$script" run job4 -- true 2>/dev/null && [[ "$(vms)" == tart-ci-base ]]
+}
+
+t_run_refuses_softnet_not_root_setuid() {
+	"$script" prepare >/dev/null || return 1
+	STUB_SOFTNET_UID=501 "$script" run job5 -- true 2>/dev/null && return 1
+	chmod 0755 "$STUB_DIR/bin/softnet"
+	! "$script" run job5 -- true 2>/dev/null && [[ "$(vms)" == tart-ci-base ]]
+}
+
+t_run_tears_down_when_boot_fails() {
+	"$script" prepare >/dev/null || return 1
+	! STUB_IP_FAIL=1 "$script" run job6 -- true 2>/dev/null &&
+		! STUB_RUN_EXIT_EARLY=1 "$script" run job7 -- true 2>/dev/null &&
+		[[ "$(vms)" == tart-ci-base ]]
+}
+
+t_run_fails_when_delete_fails() {
+	"$script" prepare >/dev/null || return 1
+	! STUB_DELETE_FAIL=1 "$script" run job8 -- true 2>/dev/null
+}
+
+t_rejects_bad_job_ids() {
+	"$script" prepare >/dev/null || return 1
+	! "$script" run ../x -- true 2>/dev/null &&
+		! "$script" run 'a:b' -- true 2>/dev/null &&
+		! "$script" teardown '' 2>/dev/null
+}
+
+t_teardown_is_idempotent() {
+	"$script" prepare >/dev/null || return 1
+	echo tart-ci-job-left >>"$STUB_DIR/vms"
+	[[ "$("$script" list-jobs)" == tart-ci-job-left ]] &&
+		"$script" teardown left && "$script" teardown left &&
+		[[ "$(vms)" == tart-ci-base && -z "$("$script" list-jobs)" ]]
+}
+
+for t in $(declare -F | awk '{print $3}' | grep '^t_'); do
+	setup
+	check "${t#t_}" "$t"
+done
+
+((failures == 0)) || { echo "$failures failed"; exit 1; }
+echo "all passed"

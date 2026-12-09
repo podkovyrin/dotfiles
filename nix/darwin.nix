@@ -1,9 +1,11 @@
 # My nix-darwin settings, on top of the dotkit base (Nix, the login shell,
 # Touch ID for sudo, fonts, Homebrew).
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 
 {
   imports = [ ./macos-defaults.nix ];
+
+  nixpkgs.config.allowUnfreePredicate = pkg: lib.getName pkg == "tart";
 
   # After the dotkit base lists. `dotkit add` and `dotkit remove` edit them.
   dotkit.lists = {

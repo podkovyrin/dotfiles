@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Stub Tart: keeps a VM list in $STUB_DIR/vms and logs every call to $STUB_DIR/calls.
+set -euo pipefail
+vms="$STUB_DIR/vms"
+touch "$vms"
+echo "tart $*" >>"$STUB_DIR/calls"
+
+has_vm() { grep -Fxq -- "$1" "$vms"; }
+
+case $1 in
+list) cat "$vms" ;;
+clone)
+	src=$2 dst=$3
+	if [[ $src == *@sha256:* ]]; then
+		echo "$src" >>"$STUB_DIR/pulls"
+	else
+		has_vm "$src" || { echo "no such VM $src" >&2; exit 1; }
+	fi
+	has_vm "$dst" && { echo "$dst exists" >&2; exit 1; }
+	echo "$dst" >>"$vms"
+	;;
+run)
+	[[ -n ${STUB_RUN_EXIT_EARLY:-} ]] && exit 1
+	trap 'exit 0' TERM
+	while :; do sleep 0.1; done
+	;;
+ip)
+	[[ -n ${STUB_IP_FAIL:-} ]] && exit 1
+	echo 192.168.64.2
+	;;
+stop) ;;
+delete)
+	[[ -n ${STUB_DELETE_FAIL:-} ]] && exit 1
+	grep -Fxv -- "$2" "$vms" >"$vms.tmp" || true
+	mv "$vms.tmp" "$vms"
+	;;
+*) echo "stub tart: unexpected $1" >&2; exit 1 ;;
+esac
