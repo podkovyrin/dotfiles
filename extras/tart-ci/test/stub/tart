@@ -19,6 +19,7 @@ clone)
 	has_vm "$dst" && { echo "$dst exists" >&2; exit 1; }
 	echo "$dst" >>"$vms"
 	;;
+set) has_vm "$2" && [[ "$3 $4 $5 $6" == "--cpu 4 --memory 10240" ]] ;;
 run)
 	[[ -n ${STUB_RUN_EXIT_EARLY:-} ]] && exit 1
 	trap 'exit 0' TERM

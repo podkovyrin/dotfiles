@@ -169,6 +169,32 @@ t_long_job_is_stopped() {
 	[[ $rc -ne 0 && $rc -ne 78 ]] && ((SECONDS - start < 15)) && no_leftovers
 }
 
+t_two_slots_do_not_reap_each_other() (
+	local first="" second="" i
+	trap 'for pid in "$first" "$second"; do [[ -z $pid ]] || kill -TERM "$pid" 2>/dev/null; done; wait' EXIT
+	STUB_RUNNER_HANG=1 "$script" once 2>/dev/null & first=$!
+	for i in $(seq 100); do [[ -s "$STUB_DIR/guest-jitconfig" ]] && break; sleep 0.1; done
+	[[ -s "$STUB_DIR/guest-jitconfig" ]] || return 1
+	rm "$STUB_DIR/guest-jitconfig"
+	TART_CI_SLOT=2 STUB_RUNNER_HANG=1 "$script" once 2>/dev/null & second=$!
+	for i in $(seq 100); do [[ -s "$STUB_DIR/guest-jitconfig" ]] && break; sleep 0.1; done
+	[[ -s "$STUB_DIR/guest-jitconfig" && $(grep -c '^tart-ci-job-' "$STUB_DIR/vms") == 2 ]] || return 1
+	kill -TERM "$first"; wait "$first"; first=""
+	kill -0 "$second" && grep -q '^tart-ci-job-ghr2-' "$STUB_DIR/vms" || return 1
+	"$script" reap && grep -q '^tart-ci-job-ghr2-' "$STUB_DIR/vms" || return 1
+	kill -TERM "$second"; wait "$second"; second=""
+	[[ $(vms) == tart-ci-base && $(wc -l <"$STUB_DIR/pulls") -eq 1 ]] &&
+		[[ $(grep -c '^tart set .* --cpu 4 --memory 10240$' "$STUB_DIR/calls") -eq 2 ]] &&
+		[[ $(grep -c 'releases/download' "$STUB_DIR/requests") -eq 1 ]]
+)
+
+t_slot_two_plist() {
+	local plist="$STUB_DIR/slot2.plist"
+	TART_CI_SLOT=2 "$script" print-plist >"$plist" &&
+		[[ $(plutil -extract Label raw "$plist") == dotkit.tart-ci-runner-2 ]] &&
+		[[ $(plutil -extract EnvironmentVariables.TART_CI_SLOT raw "$plist") == 2 ]]
+}
+
 t_serve_stops_on_refusal() {
 	STUB_POLICY=first_time_contributors "$script" serve 2>/dev/null &
 	local pid=$!

@@ -21,8 +21,14 @@ readonly REQUIRED_APPROVAL_POLICY="all_external_contributors"
 readonly API_URL="https://api.github.com"
 readonly API_VERSION="2026-03-10"
 readonly KEYCHAIN_SERVICE="dotkit-tart-ci-runner"
-readonly LAUNCHD_LABEL="dotkit.tart-ci-runner"
-readonly JOB_ID_PREFIX="ghr-"
+# Slot 1 keeps the original names so it can recover leftovers after an upgrade.
+case ${TART_CI_SLOT:-1} in
+1) slot_suffix=""; job_prefix=ghr- ;;
+2) slot_suffix="-2"; job_prefix=ghr2- ;;
+*) echo "TART_CI_SLOT must be 1 or 2." >&2; exit 2 ;;
+esac
+readonly LAUNCHD_LABEL="dotkit.tart-ci-runner$slot_suffix"
+readonly JOB_ID_PREFIX="$job_prefix"
 readonly JOB_VM_PREFIX="tart-ci-job-"
 readonly EX_REFUSED=78
 readonly MIN_JOB_SECONDS=60
@@ -34,8 +40,8 @@ readonly SELF="$SCRIPT_DIR/${BASH_SOURCE[0]##*/}"
 readonly TART_CI="$SCRIPT_DIR/tart-ci"
 readonly STATE_DIR="${TART_CI_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/tart-ci}"
 readonly CACHE_DIR="${TART_CI_RUNNER_CACHE_DIR:-$HOME/Library/Caches/dotkit-tart-ci/runner}"
-readonly LOCK="$STATE_DIR/runner.lock"
-readonly JOB_PID_FILE="$STATE_DIR/runner-job.pid"
+readonly LOCK="$STATE_DIR/runner$slot_suffix.lock"
+readonly JOB_PID_FILE="$STATE_DIR/runner$slot_suffix-job.pid"
 readonly RUNNER_PREFIX="${TART_CI_RUNNER_PREFIX:-tart-$(hostname -s 2>/dev/null | tr -c 'A-Za-z0-9\n' '-')}"
 readonly MAX_SECONDS="${TART_CI_RUNNER_MAX_SECONDS:-86400}"
 readonly AGENT_WAIT_SECONDS="${TART_CI_RUNNER_AGENT_WAIT_SECONDS:-180}"
@@ -321,7 +327,7 @@ signal_job() {
 # tart-ci gets TERM once: a second TERM would interrupt its teardown.
 run_job() {
 	local job_id=$1 started=$SECONDS stop_at=0 job_signalled=0 rc=0
-	"$TART_CI" run "$job_id" -- "$SELF" _job "$job_id" &
+	TART_CI_NEEDS_IP=0 "$TART_CI" run "$job_id" -- "$SELF" _job "$job_id" &
 	JOB_PID=$!
 	while kill -0 "$JOB_PID" 2>/dev/null; do
 		if ((stop_at == 0)); then
@@ -357,8 +363,13 @@ run_job() {
 
 run_iteration() {
 	local job_id rc=0
-	"$TART_CI" prepare >&2 || return 1
-	fetch_runner || return 1
+	if [[ -z $slot_suffix ]]; then
+		"$TART_CI" prepare >&2 || return 1
+		fetch_runner || return 1
+	elif [[ ! -s $(archive_path) ]]; then
+		log "waiting for slot 1 to prepare the shared runner archive"
+		return 1
+	fi
 	if ! reap_vms; then
 		log "stale runner VMs remain; not starting a new one"
 		return 1
@@ -431,7 +442,7 @@ cmd_print_plist() {
 	local login path
 	login="$(id -un)"
 	path="/Library/DotkitTartCI/bin:/etc/profiles/per-user/$login/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:/usr/bin:/bin:/usr/sbin:/sbin"
-	local log_file="$HOME/Library/Logs/dotkit-tart-ci-runner.log" value
+	local log_file="$HOME/Library/Logs/dotkit-tart-ci-runner$slot_suffix.log" value
 	for value in "$SELF" "$path" "$log_file"; do
 		[[ $value != *[\&\<\>]* ]] || die "cannot write '$value' into a plist"
 	done
@@ -449,6 +460,8 @@ cmd_print_plist() {
 	</array>
 	<key>EnvironmentVariables</key>
 	<dict>
+		<key>TART_CI_SLOT</key>
+		<string>${TART_CI_SLOT:-1}</string>
 		<key>PATH</key>
 		<string>$path</string>
 	</dict>
