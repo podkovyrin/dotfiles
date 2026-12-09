@@ -128,11 +128,15 @@ cmd_run() {
 	trap 'exit 143' TERM
 
 	tart clone "$BASE_VM" "$vm"
+	tart set "$vm" --cpu 4 --memory 10240
 	tart run --no-graphics --no-audio --no-clipboard --net-softnet "$vm" &
 	run_pid=$!
 
-	local ip
-	ip="$(tart ip --resolver agent --wait "$IP_WAIT_SECONDS" "$vm")" || die "$vm did not report an IP address"
+	local ip=""
+	# The Actions runner uses the guest agent, not IP networking, for startup.
+	if [[ ${TART_CI_NEEDS_IP:-1} != 0 ]]; then
+		ip="$(tart ip --resolver agent --wait "$IP_WAIT_SECONDS" "$vm")" || die "$vm did not report an IP address"
+	fi
 	kill -0 "$run_pid" 2>/dev/null || die "tart run for $vm exited early"
 
 	TART_CI_VM="$vm" TART_CI_VM_IP="$ip" "$@" || status=$?

@@ -4,7 +4,7 @@
 
 ## How it works
 
-`tart-ci-runner serve` runs as a per-user launchd agent and repeats these steps, one VM at a time:
+`tart-ci-runner serve` runs in two per-user launchd agents. Each slot runs one disposable clone with 4 vCPUs and 10 GiB of RAM (20 GiB across both). Both advertise the same GitHub label. Slot 1 prepares the shared base and archive; slot 2 reads them. Each slot has a separate lock, VM prefix, runner prefix and log.
 
 1. `tart-ci prepare` makes sure that the local base VM exists. Tart pulls the pinned image only once.
 2. The pinned `actions/runner` archive is downloaded once to `~/Library/Caches/dotkit-tart-ci/runner/`. Its SHA-256 is checked after the download and again before each job. The version and hash are constants in the script (`RUNNER_VERSION`, `RUNNER_SHA256`).
@@ -26,7 +26,7 @@ While no job is queued, one VM waits with an idle runner and the host sends no r
 - If the policy check gets HTTP 401 or 404, a 403 that is not a rate limit, or a policy other than `all_external_contributors`, the controller exits with status 78 and registers no runner. `serve` then stops and exits with status 0, so launchd does not restart it. Network errors, 5xx responses, and rate limits cause a retry with backoff (30 s, doubling up to 15 min).
 - The exit status of the guest runner never stops the service: the job command reports every guest failure as status 1.
 - `TART_CI_RUNNER_MAX_SECONDS` (default 86400) limits how long one VM can live, idle or busy. When the limit passes, the controller stops the job and tears down the VM.
-- A lock (`$STATE_DIR/runner.lock`) allows only one controller at a time.
+- Each slot has its own lock. Slot 1 cleans up `tart-ci-job-ghr-*`; slot 2 cleans up `tart-ci-job-ghr2-*`. Neither can reap the other's jobs.
 
 Known gaps:
 
@@ -88,7 +88,14 @@ mkdir -p ~/Library/LaunchAgents
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dotkit.tart-ci-runner.plist
 ```
 
-The log is `~/Library/Logs/dotkit-tart-ci-runner.log`. After a refusal, fix the cause, then run `launchctl kickstart -k gui/$(id -u)/dotkit.tart-ci-runner`. To stop the agent, run `launchctl bootout gui/$(id -u)/dotkit.tart-ci-runner`. The agent then stops the current job and deletes its VM. launchd waits `ExitTimeOut` seconds for this.
+For an upgrade, wait for the existing runner to become idle and unload its service before loading the new slot 1 plist. Start slot 1 before slot 2. To enable slot 2:
+
+```sh
+TART_CI_SLOT=2 ./tart-ci-runner print-plist > ~/Library/LaunchAgents/dotkit.tart-ci-runner-2.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dotkit.tart-ci-runner-2.plist
+```
+
+The logs are `~/Library/Logs/dotkit-tart-ci-runner.log` and `~/Library/Logs/dotkit-tart-ci-runner-2.log`. To return to one worker, unload slot 2 with `launchctl bootout gui/$(id -u)/dotkit.tart-ci-runner-2` and remove its plist from `~/Library/LaunchAgents`. After a refusal, fix the cause, then run `launchctl kickstart -k gui/$(id -u)/dotkit.tart-ci-runner`. To stop the agent, run `launchctl bootout gui/$(id -u)/dotkit.tart-ci-runner`. The agent then stops the current job and deletes its VM. launchd waits `ExitTimeOut` seconds for this.
 
 ## Other commands
 
