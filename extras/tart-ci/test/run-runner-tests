@@ -13,15 +13,17 @@ failures=0
 setup() {
 	STUB_DIR="$(mktemp -d)"
 	mkdir -p "$STUB_DIR/bin"
-	cp "$here"/stub-runner/{tart,curl,security,shasum} "$STUB_DIR/bin/"
+	cp "$here"/stub-runner/{tart,curl,security,shasum,realpath,nix,nix-store} "$STUB_DIR/bin/"
 	printf '#!/bin/sh\n' >"$STUB_DIR/bin/softnet"
 	chmod 4755 "$STUB_DIR/bin/softnet"
 	printf '#!/bin/sh\necho 0\n' >"$STUB_DIR/bin/stat"
 	chmod +x "$STUB_DIR/bin/"*
 	unset STUB_POLICY STUB_POLICY_STATUS STUB_JIT_STATUS STUB_AGENT_DOWN_PROBES STUB_UNPACK_EXIT \
-		STUB_RUNNER_HANG STUB_RUNNER_EXIT STUB_DOWNLOAD_FAIL STUB_ARCHIVE_CONTENT TART_CI_RUNNER_MAX_SECONDS
+		STUB_RUNNER_HANG STUB_RUNNER_EXIT STUB_DOWNLOAD_FAIL STUB_ARCHIVE_CONTENT TART_CI_RUNNER_MAX_SECONDS \
+		STUB_MISE_REAL STUB_NIX_DELAY STUB_NIX_FAIL STUB_SEED_EXIT
 	export STUB_DIR STUB_REAL_TART="$here/stub/tart" STUB_TOKEN="$token" STUB_PINNED_SHA256="$pinned" \
 		TART_CI_STATE_DIR="$STUB_DIR/state" TART_CI_RUNNER_CACHE_DIR="$STUB_DIR/cache" \
+		TART_CI_MISE_SEED_DIR="$STUB_DIR/seed" \
 		TART_CI_RUNNER_PREFIX=tart-test TART_CI_RUNNER_AGENT_WAIT_SECONDS=5 \
 		TART_CI_RUNNER_BACKOFF_SECONDS=1 TART_CI_RUNNER_GRACE_SECONDS=5 \
 		PATH="$STUB_DIR/bin:/usr/bin:/bin"
@@ -244,6 +246,90 @@ t_print_plist() {
 		[[ "$(plutil -extract KeepAlive.SuccessfulExit raw "$plist")" == false ]] &&
 		[[ $path == "/Library/DotkitTartCI/bin:/etc/profiles/per-user/$(id -un)/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin:"* ]] &&
 		[[ $path != *Caches* ]]
+}
+
+readonly mise_path=/nix/store/0123456789abcdfghijklmnpqrsvwxyz-mise-2026.1.0
+seed() { echo "$STUB_DIR/seed/${mise_path#/nix/store/}.tar"; }
+nix_copies() { grep -c '^nix .* copy ' "$STUB_DIR/nix-calls" 2>/dev/null || true; }
+
+# Reads only the profile link and the local store: no eval, no build, no fetch.
+nix_only_queries_and_copies() {
+	! grep -v -e "^nix-store --check-validity $mise_path\$" \
+		-e "^nix --extra-experimental-features nix-command --option substitute false copy --to file://$STUB_DIR/seed/.export.[0-9]*/cache $mise_path\$" \
+		"$STUB_DIR/nix-calls"
+}
+
+wait_for_seed() {
+	for _ in $(seq 100); do
+		[[ -s "$(seed)" && ! -L "$STUB_DIR/seed/export.lock" ]] && return 0
+		sleep 0.1
+	done
+	return 1
+}
+
+t_seed_exports_once_per_store_path() {
+	export STUB_MISE_REAL="$mise_path/bin/mise"
+	"$script" seed-mise 2>/dev/null && "$script" seed-mise 2>/dev/null || return 1
+	[[ $(nix_copies) -eq 1 ]] && nix_only_queries_and_copies &&
+		[[ "$(tar -tf "$(seed)" | sort | tr '\n' ' ')" == "./ ./0123456789abcdfghijklmnpqrsvwxyz.narinfo ./nar/ ./nar/x.nar.xz ./nix-cache-info " ]] &&
+		[[ "$(ls -A "$STUB_DIR/seed")" == "$(basename "$(seed)")" ]]
+}
+
+t_seed_replaces_old_store_path() {
+	mkdir -p "$STUB_DIR/seed" && printf old >"$STUB_DIR/seed/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-mise-1.0.tar"
+	STUB_MISE_REAL="$mise_path/bin/mise" "$script" seed-mise 2>/dev/null &&
+		[[ "$(ls -A "$STUB_DIR/seed")" == "$(basename "$(seed)")" ]]
+}
+
+t_seed_two_slots_export_once() {
+	export STUB_MISE_REAL="$mise_path/bin/mise" STUB_NIX_DELAY=1
+	"$script" seed-mise 2>/dev/null & local a=$!
+	TART_CI_SLOT=2 "$script" seed-mise 2>/dev/null & local b=$!
+	wait "$a"; wait "$b"
+	[[ $(nix_copies) -eq 1 && -s "$(seed)" ]] && [[ "$(ls -A "$STUB_DIR/seed")" == "$(basename "$(seed)")" ]]
+}
+
+t_seed_recovers_from_crashed_export() {
+	mkdir -p "$STUB_DIR/seed/.export.999999" && ln -s 999999 "$STUB_DIR/seed/export.lock"
+	STUB_MISE_REAL="$mise_path/bin/mise" "$script" seed-mise 2>/dev/null &&
+		[[ "$(ls -A "$STUB_DIR/seed")" == "$(basename "$(seed)")" ]]
+}
+
+t_seed_failed_export_publishes_nothing() {
+	! STUB_MISE_REAL="$mise_path/bin/mise" STUB_NIX_FAIL=1 "$script" seed-mise 2>/dev/null &&
+		[[ -z "$(ls -A "$STUB_DIR/seed")" ]]
+}
+
+t_seed_refuses_mise_outside_store() {
+	local real
+	for real in /usr/local/bin/mise /nix/store/0123456789abcdfghijklmnpqrsvwxyz-mise-1.drv/bin/mise \
+		/nix/store/0123456789abcdfghijklmnpqrsvwxyz-hello-1/bin/mise /nix/store/short-mise-1/bin/mise; do
+		! STUB_MISE_REAL="$real" "$script" seed-mise 2>/dev/null || return 1
+	done
+	[[ ! -e "$STUB_DIR/seed" && ! -e "$STUB_DIR/nix-calls" ]]
+}
+
+t_once_without_mise_still_runs() {
+	"$script" once 2>/dev/null && [[ ! -e "$STUB_DIR/guest-seed" && ! -e "$STUB_DIR/nix-calls" ]] && registered &&
+		no_leftovers
+}
+
+t_once_starts_export_without_waiting_then_copies_seed() {
+	export STUB_MISE_REAL="$mise_path/bin/mise" STUB_NIX_DELAY=2
+	"$script" once 2>/dev/null && registered && [[ ! -e "$STUB_DIR/guest-seed" ]] || return 1
+	wait_for_seed || return 1
+	rm -f "$STUB_DIR/requests"
+	"$script" once 2>/dev/null && cmp -s "$STUB_DIR/guest-seed" "$(seed)" && registered &&
+		[[ $(nix_copies) -eq 1 ]] && nix_only_queries_and_copies && no_leftovers || return 1
+	# The seed goes in after the runner and before the token is read.
+	awk '/tart exec -i .*tar -xzf/{r=NR} /tart exec -i .*dotkit-mise-seed/{s=NR} /tart exec -i .*run.sh/{j=NR}
+		END{exit !(r && s && j && r < s && s < j)}' "$STUB_DIR/calls"
+}
+
+t_once_survives_failed_seed_copy() {
+	export STUB_MISE_REAL="$mise_path/bin/mise"
+	"$script" seed-mise 2>/dev/null || return 1
+	STUB_SEED_EXIT=1 "$script" once 2>/dev/null && registered && [[ -e "$STUB_DIR/guest-seed" ]] && no_leftovers
 }
 
 for t in $(declare -F | awk '{print $3}' | grep '^t_'); do

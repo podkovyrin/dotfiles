@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Stub nix-store: only --check-validity of the stub mise path.
+set -euo pipefail
+printf 'nix-store %s\n' "$*" >>"$STUB_DIR/nix-calls"
+[[ $1 == --check-validity && $# == 2 && -n ${STUB_MISE_REAL-} && $2 == "${STUB_MISE_REAL%/bin/mise}" ]]
