@@ -2,7 +2,7 @@
 
 My tools and settings for one Apple Silicon Mac, on top of
 [dotkit](https://github.com/dotkit-framework/dotkit) (`~/.dotkit`). dotkit is the
-shared base: nix-darwin, Home Manager, Homebrew, zsh, Git, Ghostty, herdr,
+shared base: nix-darwin, Home Manager, Homebrew, zsh, Git, Ghostty,
 Starship, the common tools, and the `dotkit` command (from any directory; `./dotkit`
 here before the first apply). Its README explains how a base setting is
 changed here.
@@ -17,7 +17,7 @@ update their dotkit input and apply.
 
 Open [docs/shortcuts.html](docs/shortcuts.html) in a browser. It is a standalone,
 offline page with a QWERTY keyboard, selectable modifier layers, and a searchable
-table. It covers Karabiner, OmniWM, Ghostty, Herdr, and custom shell and Pi bindings.
+table. It covers Karabiner, OmniWM, Ghostty, and custom shell and Pi bindings.
 It excludes macOS and GUI app defaults.
 
 Regenerate it after changing bindings:
@@ -27,10 +27,9 @@ python3 scripts/build-shortcuts
 python3 scripts/build-shortcuts --check  # check without writing
 ```
 
-The builder needs Python 3.11+, `herdr` on PATH, and the dotkit checkout at
-`DOTKIT_DIR` or `~/.dotkit`. It merges the installed Herdr defaults with
-`HERDR_CONFIG_PATH` or `~/.config/herdr/config.toml`. Use `--dotkit` or
-`--herdr-config` to select different paths. It does not change any app settings.
+The builder needs Python 3.11+ and the dotkit checkout at `DOTKIT_DIR` or
+`~/.dotkit`. Use `--dotkit` to select a different path. It does not change any
+app settings.
 
 Edit `docs/shortcuts.template.html` for the page layout. Edit
 `scripts/build-shortcuts` for action labels and curated shell entries. The main
