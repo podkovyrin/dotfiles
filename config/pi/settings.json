@@ -62,7 +62,8 @@
     "openai/gpt-6.3-astra",
     "openai/gpt-6.2-sol",
     "claude-bridge/claude-opus-5-5",
-    "claude-bridge/claude-fable-5-2"
+    "claude-bridge/claude-fable-5-2",
+    "openrouter/google/gemini-4-carbon"
   ],
   "notices": {
     "cacheMisses": true,
