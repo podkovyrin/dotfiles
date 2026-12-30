@@ -9,16 +9,14 @@
 *{box-sizing:border-box}body{margin:24px auto;padding:0 20px;max-width:1220px;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}h1{font-size:25px;margin:0 0 8px}h2{font-size:19px;margin:24px 0 8px}p{margin:8px 0}small,.muted{color:var(--muted)}a{color:var(--accent)}code,kbd{font-family:ui-monospace,monospace;font-size:.9em}button,input,select{font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:6px 9px}button{cursor:pointer}button:hover,button:focus-visible{border-color:var(--accent)}:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:16px 0 8px}.controls label{display:flex;align-items:center;gap:6px}input[type=search]{width:230px;max-width:100%}figure{margin:12px 0}figcaption{margin:8px 0;color:var(--muted)}.scroll{overflow-x:auto}.keyboard{min-width:900px}.row{display:flex;gap:5px;margin:5px 0}.key{flex:var(--w,1);min-width:0;height:76px;text-align:left;padding:5px;overflow:hidden;border-color:var(--line);cursor:default}.key strong{display:block;font:600 13px ui-monospace,monospace}.key span{display:block;font-size:10px;line-height:1.2;margin-top:5px;overflow:hidden;max-height:40px}.key.bound{background:var(--active);border-color:var(--accent);cursor:pointer}.key[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}.key:disabled{opacity:1;color:var(--muted)}.row:first-child .key,.row:last-child .key{height:56px}.key.modifier{border-style:dashed}.count{margin-left:auto;font-variant-numeric:tabular-nums}table{width:100%;border-collapse:collapse;text-align:left}th,td{padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:12px;color:var(--muted)}td:first-child{width:21%;white-space:nowrap}td:nth-child(2){width:10%}td:last-child{width:39%;font-size:12px;color:var(--muted);overflow-wrap:anywhere}td small{display:block}details{margin:14px 0}summary{cursor:pointer}#selection{min-height:23px}footer{border-top:1px solid var(--line);margin-top:28px;padding-top:12px;font-size:13px}noscript{display:block;padding:20px;border:1px solid var(--line)}@media print{.controls,button#clear{display:none}.scroll{overflow:visible}.keyboard{min-width:0}body{max-width:none;padding:0;font-size:11px}.key{height:65px}tr{break-inside:avoid}details{display:none}}
 </style>
 <h1>Custom shortcuts</h1>
-<p><b>Hold Caps Lock</b> for Hyper = Ctrl+Option+Cmd. Tap Caps Lock for Escape.<br>
-<b>Herdr prefix in Ghostty: Cmd+S</b>, release, then press the next key. Ctrl+B also works.</p>
-<p class="muted">Configured shortcuts, not macOS or GUI app defaults. Herdr defaults are included because they complete the Cmd+S layer.</p>
+<p><b>Hold Caps Lock</b> for Hyper = Ctrl+Option+Cmd. Tap Caps Lock for Escape.</p>
+<p class="muted">Configured shortcuts, not macOS or GUI app defaults.</p>
 <div class="controls">
 <label>Keyboard layer <select id="layer">
 <option value="caps">Caps Lock held</option><option value="caps+shift">Caps Lock + Shift</option>
-<option value="prefix">Herdr: Cmd+S, then key</option><option value="prefix+shift">Herdr: Cmd+S, then Shift+key</option>
 <option value="cmd">Cmd</option><option value="cmd+shift">Cmd + Shift</option>
 <option value="ctrl">Ctrl</option><option value="alt">Option</option>
-<option value="plain">Unmodified / Caps tap</option><option value="navigate">Herdr navigate mode</option>
+<option value="plain">Unmodified / Caps tap</option>
 <option value="fzf+ctrl">fzf: Ctrl</option><option value="sequence">Shell sequences</option><option value="vi">Shell: vi command mode</option>
 </select></label>
 <label>Search <input id="search" type="search" placeholder="Action, key, app, or source"></label>
@@ -42,10 +40,7 @@
 <ul>
 <li>Caps+Shift is Hyper plus Shift. OmniWM's Hyper does not include Shift by itself.</li>
 <li>OmniWM actions depend on the workspace layout. Column and span actions are most useful in Niri; the default layout is Dwindle.</li>
-<li>Herdr's Ctrl+H/J/K/L replace the default prefix-based pane focus bindings. Option+1 through 9 select tabs; Cmd+1 through 9 select workspaces; Ctrl+1 through 9 focus agents.</li>
-<li>Ghostty forwards Cmd+0 but Herdr has no configured workspace-0 binding. Cmd+T and Cmd+Shift+D do nothing.</li>
-<li>Cmd+W sends Ctrl+D to the foreground terminal app. It does not unconditionally close a pane. At an empty shell prompt it normally exits the shell.</li>
-<li>Zsh uses vi mode. Shell bindings apply at a shell prompt, unless Herdr intercepts them. Option is Alt in Ghostty. Shell entries summarize dotkit's custom widgets and fzf integration, not every standard editing key.</li>
+<li>Zsh uses vi mode. Shell bindings apply at a shell prompt. Option is Alt in Ghostty. Shell entries summarize dotkit's custom widgets and fzf integration, not every standard editing key.</li>
 <li>Pi's Option+N opens the custom prompt snippet menu. Libedit's Ctrl+R searches history in programs that read <code>~/.editrc</code>.</li>
 <li>Karabiner disables Cmd+H and Cmd+Shift+H globally. Caps+H still focuses the window to the left.</li>
 <li>OmniWM also configures Option as its mouse move/resize modifier and Option+Shift as its scroll modifier. Workspace swipe, window move/resize gestures, and overview gestures are disabled.</li>
@@ -53,7 +48,7 @@
 </ul>
 </details>
 <footer>
-<p>Generated from <code>config/omniwm/settings.toml</code>, <code>config/karabiner.json</code>, local and dotkit Ghostty configs, and the installed Herdr defaults plus its config.</p>
+<p>Generated from <code>config/omniwm/settings.toml</code>, <code>config/karabiner.json</code>, local and dotkit Ghostty configs, the shell entries in <code>scripts/build-shortcuts</code>, and Pi extensions.</p>
 <p>Update configs, then run <code>python3 scripts/build-shortcuts</code> from the repository. Edit <code>docs/shortcuts.template.html</code> for layout and <code>scripts/build-shortcuts</code> for labels and shell entries. Do not edit the generated <code>docs/shortcuts.html</code>.</p>
 </footer>
 <script>
@@ -81,15 +76,13 @@ function layerOf(binding) {
   const parts = binding.split('+');
   const key = parts.pop();
   if (key === '?' && !parts.includes('shift')) parts.push('shift');
-  const order = ['navigate','fzf','vi','prefix','caps','cmd','ctrl','alt','shift'];
+  const order = ['fzf','vi','caps','cmd','ctrl','alt','shift'];
   return order.filter(p => parts.includes(p)).join('+') || 'plain';
 }
 function pretty(binding) {
   if (binding.includes('>')) return binding.split('>').map(pretty).join(', then ');
   const parts = binding.split('+');
   let lead = '';
-  if (parts.includes('prefix')) { lead = 'Cmd+S, then '; parts.splice(parts.indexOf('prefix'),1); }
-  if (parts.includes('navigate')) { lead = 'Navigate: '; parts.splice(parts.indexOf('navigate'),1); }
   if (parts.includes('fzf')) { lead = 'fzf: '; parts.splice(parts.indexOf('fzf'),1); }
   if (parts.includes('vi')) { lead = 'Vi mode: '; parts.splice(parts.indexOf('vi'),1); }
   return lead + parts.map(showKey).join('+');

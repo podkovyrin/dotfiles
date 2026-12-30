@@ -6,7 +6,6 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +47,7 @@ def chord(value):
     return '+'.join([m for m in MODS if m in parts] + [p for p in parts if p not in MODS])
 
 
-def build(dotkit, herdr_config):
+def build(dotkit):
     rows = []
 
     def add(app, binding, action, source, note=''):
@@ -108,62 +107,19 @@ def build(dotkit, herdr_config):
                 if row not in rows:
                     rows.append(row)
 
-    defaults = subprocess.run(['herdr', '--default-config'], check=True, capture_output=True, text=True).stdout
-    section = defaults.split('[keys]\n', 1)[1].split('# Custom commands', 1)[0]
-    keys = {}
-    for line in section.splitlines():
-        match = re.match(r'# (\w+) = ("[^"\n]*")', line)
-        if match:
-            keys[match[1]] = json.loads(match[2])
-    overrides = tomllib.loads(herdr_config.read_text()).get('keys', {})
-    keys.update(overrides)
-    if keys.get('prefix') != 'ctrl+b':
-        raise ValueError('Herdr prefix changed. Update the Ghostty prefix mapping in this script.')
-    herdr_source = str(herdr_config).replace(str(Path.home()), '~') + ' + herdr --default-config'
-    for action, bindings in keys.items():
-        if action == 'prefix' or not bindings:
-            continue
-        if not isinstance(bindings, (str, list)):
-            raise ValueError(f'Unsupported Herdr key entry: {action}. Extend the generator.')
-        for binding in [bindings] if isinstance(bindings, str) else bindings:
-            if not isinstance(binding, str):
-                raise ValueError(f'Unsupported Herdr binding: {action}. Extend the generator.')
-            note = 'Config override' if action in overrides else 'Herdr default'
-            if action.startswith('navigate_'):
-                note += '; only in navigate mode'
-                binding = 'navigate+' + binding
-            if action == 'remote_image_paste':
-                note += '; only in remote sessions'
-            add('Herdr', binding, human(action), herdr_source, note)
-    add('Herdr', 'ctrl+b', 'Enter prefix mode', herdr_source, 'Also available as Cmd+S in Ghostty.')
-
     ghostty = {}
     for path in [dotkit / 'config/ghostty.conf', ROOT / 'config/ghostty.conf']:
         for line in path.read_text().splitlines():
             match = re.match(r'keybind\s*=\s*([^=]+)=(.*)', line)
             if match:
                 ghostty[chord(match[1].strip())] = (match[2].strip(), str(path).replace(str(Path.home()), '~'))
-    text_labels = {
-        r'text:\x02': 'Enter Herdr prefix mode', r'text:\x02n': 'Next Herdr tab',
-        r'text:\x02p': 'Previous Herdr tab', r'text:\x04': 'Send Ctrl+D',
-    }
     for binding, (action, source) in ghostty.items():
-        note = action
-        label = text_labels.get(action, 'Disabled' if action == 'ignore' else action)
-        if action == r'text:\x04':
-            note += '; exits an empty shell prompt, closing its pane. Other apps may handle Ctrl+D differently.'
-        elif action.startswith('csi:'):
-            matches = [r for r in rows if r[0] == 'Herdr' and r[1] == binding]
-            label = matches[0][2] if matches else 'Forward to terminal app'
-            note += '; CSI u forwarding' + ('; no configured Herdr action for Cmd+0' if binding == 'cmd+0' else '')
-        add('Ghostty', binding, label, source, note)
-    if ghostty.get('cmd+s', ('',))[0] != r'text:\x02':
-        raise ValueError('Ghostty Cmd+S changed. Update the prefix labels in the HTML template.')
+        add('Ghostty', binding, 'Disabled' if action == 'ignore' else action, source, action)
 
     # These shell entries document the dotkit widgets rather than ordinary editing keys.
     shell_source = '~/.dotkit/nix/modules/zsh/'
     for binding, action, note in [
-        ('ctrl+p', 'Previous matching history entry', 'Also Up. Herdr intercepts Ctrl+N/P only after its prefix.'),
+        ('ctrl+p', 'Previous matching history entry', 'Also Up.'),
         ('ctrl+n', 'Next matching history entry', 'Also Down.'),
         ('up', 'Previous matching history entry', 'History substring search'),
         ('down', 'Next matching history entry', 'History substring search'),
@@ -190,11 +146,10 @@ def build(dotkit, herdr_config):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog='Run: python3 scripts/build-shortcuts')
     parser.add_argument('--dotkit', type=Path, default=Path(os.environ.get('DOTKIT_DIR', '~/.dotkit')).expanduser(), help='dotkit checkout (default: DOTKIT_DIR or ~/.dotkit)')
-    parser.add_argument('--herdr-config', type=Path, default=Path(os.environ.get('HERDR_CONFIG_PATH', '~/.config/herdr/config.toml')).expanduser(), help='Herdr config file')
     parser.add_argument('--check', action='store_true', help='fail if docs/shortcuts.html needs regeneration')
     args = parser.parse_args()
     try:
-        rows = build(args.dotkit.expanduser(), args.herdr_config.expanduser())
+        rows = build(args.dotkit.expanduser())
         data = json.dumps(rows, ensure_ascii=False, separators=(',', ':')).replace('<', '\\u003c')
         template = (ROOT / 'docs/shortcuts.template.html').read_text()
         output = template.replace('__SHORTCUT_DATA__', data)
@@ -206,7 +161,7 @@ def main():
         else:
             path.write_text(output)
             print(f'Wrote {path.relative_to(ROOT)} ({len(rows)} bindings, {len(output.encode()):,} bytes).')
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f'Cannot build shortcut documentation: {error}\n')
 
 
