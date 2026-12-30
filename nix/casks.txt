@@ -36,3 +36,4 @@ cuadriver
 font-sf-mono
 font-sf-pro
 claude
+codex
